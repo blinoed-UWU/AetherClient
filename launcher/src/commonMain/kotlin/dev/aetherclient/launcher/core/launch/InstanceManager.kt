@@ -249,10 +249,10 @@ object InstanceManager {
      * Round-tripping raw values corrupts Windows paths and quoted JVM args.
      */
     internal fun escapeQSettings(value: String): String =
-        value.replace("\\", "\\\\").replace("\"", "\\\"")
+        value.replace("\\", "\\\\")
 
     internal fun unescapeQSettings(value: String): String =
-        value.replace("\\\"", "\"").replace("\\\\", "\\")
+        value.replace("\\\\", "\\")
 
     internal fun stripExistingAetherAgent(args: String): String {
         if (args.isBlank()) return ""

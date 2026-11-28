@@ -103,10 +103,12 @@ public final class AetherClientMain {
         ArmorHudPro armorPro = new ArmorHudPro(moduleManager.hud);
         dev.aetherclient.client.hud.impl.CooldownsHud cooldowns = new dev.aetherclient.client.hud.impl.CooldownsHud(moduleManager.hud);
         dev.aetherclient.client.hud.impl.HotkeysHud hotkeys = new dev.aetherclient.client.hud.impl.HotkeysHud(moduleManager, moduleManager.hud);
+        dev.aetherclient.client.hud.impl.DynamicIslandHud dynamicIsland = new dev.aetherclient.client.hud.impl.DynamicIslandHud(moduleManager.hud);
+        dev.aetherclient.client.hud.impl.SessionStatsHud sessionStats = new dev.aetherclient.client.hud.impl.SessionStatsHud(moduleManager.hud);
         this.hudElements = List.of(
                 watermark, coords, keystrokesHud, armor, arrayList, targetHud,
                 potions, radar, stats, compass, speedometer, fpsPing, inventory, armorPro,
-                cooldowns, hotkeys
+                cooldowns, hotkeys, dynamicIsland, sessionStats
         );
 
         configManager.loadClientConfig(moduleManager, hudElements);
@@ -125,7 +127,6 @@ public final class AetherClientMain {
         if (AetherBridge.isInitialized()) {
             return;
         }
-        AetherBridge.markInitialized();
         AetherClientMain app = new AetherClientMain();
         instance = app;
 
@@ -143,6 +144,7 @@ public final class AetherClientMain {
                 app::onApplySwingOffset,
                 app::onApplyEquipOffset
         );
+        AetherBridge.markInitialized();
     }
 
     private int resolveActiveSeed() {

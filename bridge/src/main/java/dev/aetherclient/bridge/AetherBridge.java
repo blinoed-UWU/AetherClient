@@ -147,6 +147,7 @@ public final class AetherBridge {
         initialized = false;
         System.clearProperty("aether.client.active");
         Runnable handler = unloadHandler;
+        unloadHandler = null;
         if (handler != null) {
             try {
                 handler.run();

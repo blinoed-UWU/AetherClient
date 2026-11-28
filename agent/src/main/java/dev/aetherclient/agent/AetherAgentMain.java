@@ -190,6 +190,15 @@ public final class AetherAgentMain {
                 Thread.currentThread().interrupt();
             }
             synchronized (LOCK) {
+                Class<?> bridgeCheck = findBridgeClass();
+                if (bridgeCheck != null) {
+                    try {
+                        if ((boolean) bridgeCheck.getMethod("isInitialized").invoke(null)) {
+                            return; // Re-injected before GC thread ran; abort teardown
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
                 // 1. Remove transformer and revert transformed bytecode back to clean vanilla
                 Instrumentation inst = savedInstrumentation;
                 ClassFileTransformer transformer = activeTransformer;
@@ -221,7 +230,7 @@ public final class AetherAgentMain {
                     } catch (Throwable ignored) {}
                 }
 
-                // 3. Close client and asm classloaders
+                // 3. Close client and asm classloaders (keep nanovgLoader & extractedDir alive for safe re-inject)
                 URLClassLoader prev = activeClientLoader;
                 if (prev != null) {
                     activeClientLoader = null;
@@ -238,18 +247,10 @@ public final class AetherAgentMain {
                     } catch (IOException ignored) {}
                 }
 
-                // 4. Wipe system properties
+                // 4. Wipe active client property
                 try {
-                    System.clearProperty("aether.agent.loaded");
                     System.clearProperty("aether.client.active");
                 } catch (Throwable ignored) {}
-
-                // 5. Clean up temporary extracted directory
-                Path dir = extractedDir;
-                if (dir != null) {
-                    extractedDir = null;
-                    deleteRecursivelyQuietly(dir);
-                }
             }
             // 6. Force GC to collect all unloaded classes and memory
             System.gc();

@@ -399,37 +399,29 @@ fun LiquidGlassCard(
 
     val shape = RoundedCornerShape(cornerRadius)
 
-    val borderBrush = if (isHovered && localPointer != Offset.Unspecified) {
-        Brush.radialGradient(
-            colors = listOf(
-                Color.White.copy(alpha = if (isDark) 0.85f else 0.95f),
-                primary.copy(alpha = 0.60f),
-                Color.White.copy(alpha = 0.14f)
-            ),
-            center = localPointer,
-            radius = 220f
+    val borderBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (isDark) (if (isHovered) 0.28f else 0.20f) else (if (isHovered) 0.65f else 0.50f)),
+            primary.copy(alpha = if (isHovered) 0.22f else 0.08f),
+            Color.White.copy(alpha = if (isDark) 0.06f else 0.22f)
         )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = if (isDark) borderAlpha else borderAlpha * 1.35f),
-                primary.copy(alpha = if (isHovered) 0.35f else 0.12f),
-                Color.White.copy(alpha = 0.08f)
-            )
-        )
-    }
+    )
 
     val interactiveModifier = modifier
-        .liquidJelly(
-            maxMagneticPullPx = 3.5f,
-            maxDragPx = 10f,
-            hoverScale = if (hoverExpand) 1.011f else 1f,
-            pressScale = 0.988f,
-            onPointerUpdate = { ptr, hovered ->
-                isHovered = hovered
-                localPointer = ptr ?: Offset.Unspecified
-            }
-        )
+        .let { base ->
+            if (onClick != null) {
+                base.liquidJelly(
+                    maxMagneticPullPx = 1.5f,
+                    maxDragPx = 4f,
+                    hoverScale = if (hoverExpand) 1.008f else 1f,
+                    pressScale = 0.99f,
+                    onPointerUpdate = { ptr, hovered ->
+                        isHovered = hovered
+                        localPointer = ptr ?: Offset.Unspecified
+                    }
+                )
+            } else base
+        }
         .clip(shape)
         .let { base ->
             if (onClick != null) base.clickable(onClick = onClick) else base
@@ -440,7 +432,7 @@ fun LiquidGlassCard(
         shape = shape,
         color = tint.copy(alpha = glassAlpha),
         border = BorderStroke(
-            width = if (isHovered) 1.3.dp else 1.dp,
+            width = 1.dp,
             brush = borderBrush
         )
     ) {

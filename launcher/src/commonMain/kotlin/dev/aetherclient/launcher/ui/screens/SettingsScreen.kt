@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -550,7 +551,11 @@ fun SettingsScreen(controller: LauncherController) {
 
                 OutlinedButton(
                     onClick = {
-                        controller.cleanTraces(cleanLogs, wipeConfigs, selfDestruct)
+                        if (selfDestruct) {
+                            confirmDialog = true
+                        } else {
+                            controller.cleanTraces(cleanLogs, wipeConfigs, false)
+                        }
                     },
                     shape = RoundedCornerShape(100.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -560,6 +565,36 @@ fun SettingsScreen(controller: LauncherController) {
                         else tr("ОЧИСТИТЬ СЛЕДЫ", "CLEAN TRACES"),
                         color = MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (confirmDialog) {
+                    AlertDialog(
+                        onDismissRequest = { confirmDialog = false },
+                        title = { Text(tr("Подтверждение удаления", "Confirm Self-Destruct")) },
+                        text = {
+                            Text(
+                                tr(
+                                    "Лаунчер будет безвозвратно удалён с диска, а все выбранные следы очищены. Продолжить?",
+                                    "The launcher executable will be permanently deleted and selected traces wiped. Continue?"
+                                )
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    confirmDialog = false
+                                    controller.cleanTraces(cleanLogs, wipeConfigs, true)
+                                }
+                            ) {
+                                Text(tr("Удалить", "Delete"), color = MaterialTheme.colorScheme.error)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmDialog = false }) {
+                                Text(tr("Отмена", "Cancel"))
+                            }
+                        }
                     )
                 }
             }

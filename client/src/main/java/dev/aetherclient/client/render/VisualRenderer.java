@@ -652,14 +652,32 @@ public final class VisualRenderer {
             // 1. Tracers (tapered with soft glow for depth)
             if (tracersOn && distSq <= trMaxDistSq && (mm.tracers.throughWalls.isEnabled() || canSee)
                     && ((isPlayer && mm.tracers.players.isEnabled()) || (isHostile && mm.tracers.hostiles.isEnabled()))) {
-                if (wts.project(lerped.x, lerped.y + e.getHeight() * 0.5, lerped.z, ptScratch)) {
+                double targetY = mm.tracers.stemHead.isEnabled()
+                        ? lerped.y + e.getEyeHeight(e.getPose())
+                        : lerped.y + e.getHeight() * 0.5;
+                if (wts.project(lerped.x, targetY, lerped.z, ptScratch)) {
                     float dist = (float) Math.sqrt(distSq);
-                    float alpha = Math.max(0.18f, Math.min(0.88f, 1.0f - dist / (mm.tracers.maxDistance.asFloat() * 1.1f)));
+                    float maxD = Math.max(1f, mm.tracers.maxDistance.asFloat());
+                    float distT = Math.min(1f, dist / maxD);
+                    int trCol = switch (mm.tracers.colorMode.getValue()) {
+                        case "Дистанция" -> AetherPalette.lerpArgb(mm.tracers.closeColor.getValue(), mm.tracers.farColor.getValue(), distT);
+                        case "Радуга" -> AetherPalette.rainbow(globalTime * 0.6f + distT * 0.3f);
+                        case "Здоровье" -> (e instanceof LivingEntity le)
+                                ? AetherPalette.lerpArgb(0xFFEF4444, 0xFF22C55E, Math.max(0f, Math.min(1f, le.getHealth() / Math.max(1f, le.getMaxHealth()))))
+                                : entityCol;
+                        default -> entityCol;
+                    };
+                    float alpha = Math.max(0.18f, Math.min(0.88f, 1.0f - dist / (maxD * 1.1f)));
                     float width = mm.tracers.width.asFloat();
                     Render2D.drawTaperedLine(vg, trStartX, trStartY, ptScratch[0], ptScratch[1],
                             width, width * 0.32f,
-                            AetherPalette.withAlpha(entityCol, Math.round(alpha * 255f)),
-                            AetherPalette.withAlpha(entityCol, Math.round(alpha * 48f)));
+                            AetherPalette.withAlpha(trCol, Math.round(alpha * 255f)),
+                            AetherPalette.withAlpha(trCol, Math.round(alpha * 48f)));
+                    if (mm.tracers.distanceText.isEnabled()) {
+                        Render2D.drawTextBold(vg, Math.round(dist) + "m", ptScratch[0], ptScratch[1] - 8f, 8.0f,
+                                AetherPalette.withAlpha(trCol, Math.round(alpha * 240f)),
+                                NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_BOTTOM);
+                    }
                 }
             }
 
@@ -676,16 +694,46 @@ public final class VisualRenderer {
                     float sz = mm.arrows.size.asFloat();
                     float ax = screenW * 0.5f + (float) Math.cos(angle) * r;
                     float ay = screenH * 0.5f + (float) Math.sin(angle) * r;
+                    float dist = (float) Math.sqrt(distSq);
+                    float distT = Math.min(1f, dist / Math.max(1f, mm.arrows.maxDistance.asFloat()));
+                    int arrCol = switch (mm.arrows.colorMode.getValue()) {
+                        case "Радуга" -> AetherPalette.rainbow(globalTime * 0.6f + distT * 0.3f);
+                        case "Дистанция" -> AetherPalette.lerpArgb(0xFFEF4444, 0xFF38BDF8, distT);
+                        case "Тема" -> palette.primary;
+                        default -> entityCol;
+                    };
 
+                    String aStyle = mm.arrows.arrowStyle.getValue();
+                    if ("Светящийся".equals(aStyle)) {
+                        Render2D.drawCircle(vg, ax, ay, sz * 1.35f, AetherPalette.withAlpha(arrCol, 55));
+                    }
                     NanoVG.nvgSave(vg);
                     NanoVG.nvgTranslate(vg, ax, ay);
                     NanoVG.nvgRotate(vg, angle + (float) (Math.PI * 0.5));
-                    drawFilledArrow(vg, sz, AetherPalette.withAlpha(entityCol, 220));
+                    if ("Шеврон".equals(aStyle)) {
+                        Render2D.drawLine(vg, -sz * 0.65f, sz * 0.45f, 0f, -sz * 0.55f, 2.0f, AetherPalette.withAlpha(arrCol, 235));
+                        Render2D.drawLine(vg, 0f, -sz * 0.55f, sz * 0.65f, sz * 0.45f, 2.0f, AetherPalette.withAlpha(arrCol, 235));
+                    } else if ("Точка в кольце".equals(aStyle)) {
+                        Render2D.drawRing(vg, 0f, 0f, sz * 0.6f, 1.5f, AetherPalette.withAlpha(arrCol, 210));
+                        Render2D.drawCircle(vg, 0f, -sz * 0.3f, sz * 0.25f, AetherPalette.withAlpha(arrCol, 245));
+                    } else {
+                        drawFilledArrow(vg, sz, AetherPalette.withAlpha(arrCol, 225));
+                    }
                     NanoVG.nvgRestore(vg);
 
-                    float dist = (float) Math.sqrt(distSq);
-                    Render2D.drawTextBold(vg, Math.round(dist) + "m", ax, ay + sz + 5f, 8.2f,
-                            AetherPalette.withAlpha(palette.onSurface, 200), NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+                    float textY = ay + sz + 5f;
+                    if (mm.arrows.showDistanceText.isEnabled()) {
+                        Render2D.drawTextBold(vg, Math.round(dist) + "m", ax, textY, 8.2f,
+                                AetherPalette.withAlpha(palette.onSurface, 200), NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+                        textY += 8f;
+                    }
+                    if (mm.arrows.showHealthBar.isEnabled() && e instanceof LivingEntity le) {
+                        float hpRatio = Math.max(0f, Math.min(1f, le.getHealth() / Math.max(1f, le.getMaxHealth())));
+                        float bw = 18f;
+                        Render2D.drawRoundedRect(vg, ax - bw * 0.5f, textY, bw, 2.5f, 1.2f, 0x88000000);
+                        Render2D.drawRoundedRect(vg, ax - bw * 0.5f, textY, bw * hpRatio, 2.5f, 1.2f,
+                                AetherPalette.lerpArgb(0xFFEF4444, 0xFF22C55E, hpRatio));
+                    }
                 }
             }
 
@@ -1132,53 +1180,70 @@ public final class VisualRenderer {
                 continue;
             }
             float p = c.age / c.maxAge;
-            float r = c.maxRadius * (0.22f + 0.78f * (1f - (1f - p) * (1f - p)));
+            float baseR = c.maxRadius * (0.22f + 0.78f * (1f - (1f - p) * (1f - p)));
             int alpha = Math.round((1f - p) * 230f);
             int segs = 30;
-            boolean hasPrev = false;
-            float px = 0f, py = 0f;
-            for (int i = 0; i <= segs; i++) {
-                double a = i * Math.PI * 2.0 / segs;
-                if (wts.project(c.x + Math.cos(a) * r, c.y, c.z + Math.sin(a) * r, ptScratch)) {
-                    if (hasPrev) {
-                        int col = "Тема".equals(mm.jumpCircles.palette.getValue())
-                                ? AetherPalette.lerpArgb(palette.primary, palette.tertiary, (float) i / segs)
-                                : baseCol;
-                        if ("Целестиал".equals(style)) {
-                            int celCol = AetherPalette.lerpArgb(0xFF818CF8, 0xFF38BDF8, (float) i / segs);
-                            if (glow) {
-                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 2.8f, AetherPalette.withAlpha(celCol, Math.round(alpha * 0.40f)));
+            int ringsCount = Math.max(1, mm.jumpCircles.ringsCount.getValue().intValue());
+            for (int ring = 0; ring < ringsCount; ring++) {
+                float r = baseR * (1f - ring * 0.22f);
+                if (r <= 0.05f) continue;
+                int ringAlpha = Math.max(20, Math.round(alpha * (1f - ring * 0.25f)));
+                boolean hasPrev = false;
+                float px = 0f, py = 0f;
+                for (int i = 0; i <= segs; i++) {
+                    double a = i * Math.PI * 2.0 / segs;
+                    if (wts.project(c.x + Math.cos(a) * r, c.y, c.z + Math.sin(a) * r, ptScratch)) {
+                        if (hasPrev) {
+                            int col = "Тема".equals(mm.jumpCircles.palette.getValue())
+                                    ? AetherPalette.lerpArgb(palette.primary, palette.tertiary, (float) i / segs)
+                                    : baseCol;
+                            if ("Целестиал".equals(style)) {
+                                int celCol = AetherPalette.lerpArgb(0xFF818CF8, 0xFF38BDF8, (float) i / segs);
+                                if (glow) {
+                                    Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 2.8f, AetherPalette.withAlpha(celCol, Math.round(ringAlpha * 0.40f)));
+                                }
+                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * (1f - p * 0.3f), AetherPalette.withAlpha(celCol, ringAlpha));
+                            } else if ("Стекло".equals(style)) {
+                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * (1f - p * 0.3f), AetherPalette.withAlpha(col, ringAlpha));
+                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 2.4f, AetherPalette.withAlpha(0xFFFFFFFF, Math.round(ringAlpha * 0.22f)));
+                            } else if ("Импульс".equals(style)) {
+                                float pulseTh = th * (1.2f + 0.8f * (float) Math.sin(p * Math.PI));
+                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], pulseTh, AetherPalette.withAlpha(col, ringAlpha));
+                            } else if ("Сетка".equals(style)) {
+                                if (i % 2 == 0) {
+                                    Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th, AetherPalette.withAlpha(col, ringAlpha));
+                                }
+                            } else { // "Неон"
+                                if (glow) {
+                                    Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 2.6f, AetherPalette.withAlpha(col, Math.round(ringAlpha * 0.35f)));
+                                }
+                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * (1f - p * 0.35f), AetherPalette.withAlpha(col, ringAlpha));
                             }
-                            Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * (1f - p * 0.3f), AetherPalette.withAlpha(celCol, alpha));
-                        } else if ("Стекло".equals(style)) {
-                            Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * (1f - p * 0.3f), AetherPalette.withAlpha(col, alpha));
-                            Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 2.4f, AetherPalette.withAlpha(0xFFFFFFFF, Math.round(alpha * 0.22f)));
-                        } else if ("Импульс".equals(style)) {
-                            float pulseTh = th * (1.2f + 0.8f * (float) Math.sin(p * Math.PI));
-                            Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], pulseTh, AetherPalette.withAlpha(col, alpha));
-                        } else if ("Сетка".equals(style)) {
-                            if (i % 2 == 0) {
-                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th, AetherPalette.withAlpha(col, alpha));
-                            }
-                        } else { // "Неон"
-                            if (glow) {
-                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 2.6f, AetherPalette.withAlpha(col, Math.round(alpha * 0.35f)));
-                            }
-                            Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * (1f - p * 0.35f), AetherPalette.withAlpha(col, alpha));
                         }
+                        px = ptScratch[0];
+                        py = ptScratch[1];
+                        hasPrev = true;
+                    } else {
+                        hasPrev = false;
                     }
-                    px = ptScratch[0];
-                    py = ptScratch[1];
-                    hasPrev = true;
-                } else {
-                    hasPrev = false;
+                }
+            }
+            if (mm.jumpCircles.burstParticles.isEnabled()) {
+                int bCount = Math.max(4, mm.jumpCircles.burstCount.getValue().intValue());
+                for (int b = 0; b < bCount; b++) {
+                    double ba = (b * Math.PI * 2.0 / bCount) + p * 0.8;
+                    double by = c.y + Math.sin(p * Math.PI) * 0.35;
+                    if (wts.project(c.x + Math.cos(ba) * baseR * 1.05, by, c.z + Math.sin(ba) * baseR * 1.05, ptScratch)) {
+                        Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], 2.0f * (1f - p * 0.5f), AetherPalette.withAlpha(baseCol, alpha));
+                    }
                 }
             }
 
             // Celestial Inner Ring and AETHER Lettering
             if ("Целестиал".equals(style)) {
-                float rInner = r * 0.65f;
-                hasPrev = false;
+                float rInner = baseR * 0.65f;
+                boolean hasPrev = false;
+                float px = 0f, py = 0f;
                 for (int i = 0; i <= segs; i++) {
                     double a = i * Math.PI * 2.0 / segs;
                     if (wts.project(c.x + Math.cos(a) * rInner, c.y, c.z + Math.sin(a) * rInner, ptScratch)) {
@@ -1196,7 +1261,7 @@ public final class VisualRenderer {
 
                 // Glowing expanding AETHER letters along the arc
                 String[] letters = {"A", "E", "T", "H", "E", "R"};
-                float rMid = r * 0.825f;
+                float rMid = baseR * 0.825f;
                 double rotOffset = globalTime * 0.5 + c.age * 0.8;
                 for (int k = 0; k < 6; k++) {
                     double la = rotOffset + (k * Math.PI * 2.0 / 6.0);
@@ -1391,8 +1456,9 @@ public final class VisualRenderer {
                 && mc.crosshairTarget instanceof EntityHitResult hit
                 && hit.getEntity() instanceof LivingEntity;
         int themeCol = palette.resolvePalette(mm.crosshair.palette.getValue(), mm.crosshair.color.getValue(), globalTime, 1.0f);
-        int col = onTarget ? 0xFFFF5F6D : themeCol;
-        int accent = onTarget ? 0xFFFF5F6D : palette.primary;
+        int targetCol = mm.crosshair.targetColor.getValue();
+        int col = onTarget ? targetCol : themeCol;
+        int accent = onTarget ? targetCol : palette.primary;
 
         float sz = mm.crosshair.size.asFloat();
         float g = mm.crosshair.gap.asFloat();
@@ -1551,8 +1617,14 @@ public final class VisualRenderer {
         damageFlash = Math.max(0f, damageFlash - dt * 2.4f);
 
         float lowRatio = 0f;
-        if (mm.damageVignette.lowHp.isEnabled() && hp < 8.0f) {
-            lowRatio = (8.0f - hp) / 8.0f * (0.55f + 0.45f * (float) Math.sin(globalTime * 4.5));
+        float threshold = mm.damageVignette.lowHpThreshold.asFloat();
+        if (mm.damageVignette.lowHp.isEnabled() && hp < threshold) {
+            float pulse = 0.55f + 0.45f * (float) Math.sin(globalTime * mm.damageVignette.pulseSpeed.asFloat() * 2.2);
+            lowRatio = (threshold - hp) / Math.max(1f, threshold) * pulse;
+            if (mm.damageVignette.heartbeatSound.isEnabled() && pulse > 0.96f && (System.currentTimeMillis() - hitmarkerTimeMs) > 650L) {
+                hitmarkerTimeMs = System.currentTimeMillis();
+                dev.aetherclient.client.audio.SoundEngine.get().playClick(mc, false, 0.25f);
+            }
         }
 
         boolean friendHurt = false;
@@ -1569,7 +1641,15 @@ public final class VisualRenderer {
         if (friendHurt) strength = Math.max(strength, 0.5f);
         strength *= mm.damageVignette.intensity.asFloat();
         if (strength > 0.02f) {
-            drawEdgeVignette(vg, screenW, screenH, AetherPalette.withAlpha(friendHurt && damageFlash < 0.2f ? 0xFFFF1744 : 0xFFFF2E4C, Math.round(strength * 155f)));
+            int baseCol = friendHurt && damageFlash < 0.2f
+                    ? 0xFFFF1744
+                    : (lowRatio > damageFlash ? mm.damageVignette.lowHpColor.getValue() : mm.damageVignette.hitColor.getValue());
+            float modeMul = switch (mm.damageVignette.blendMode.getValue()) {
+                case "Кровь", "Неон" -> 190f;
+                case "Кинематографичный" -> 125f;
+                default -> 155f;
+            };
+            drawEdgeVignette(vg, screenW, screenH, AetherPalette.withAlpha(baseCol, Math.min(245, Math.round(strength * modeMul))));
         }
     }
 
@@ -1597,9 +1677,13 @@ public final class VisualRenderer {
             particlePool.release(ambientParticles.remove(ambientParticles.size() - 1));
         }
 
+        float wind = weatherSnow ? 0f : mm.particles.windForce.asFloat();
+        boolean randCols = !isSnow && mm.particles.randomColors.isEnabled();
+        boolean worldSp = weatherSnow || mm.particles.worldSpace.isEnabled();
+
         for (AmbientParticle p : ambientParticles) {
             p.phase += dt * 1.6f;
-            p.x += (p.vx + Math.sin(p.phase) * 0.25) * spd * dt;
+            p.x += (p.vx + wind + Math.sin(p.phase) * 0.25) * spd * dt;
             p.y += p.vy * spd * dt;
             p.z += (p.vz + Math.cos(p.phase) * 0.25) * spd * dt;
 
@@ -1612,13 +1696,20 @@ public final class VisualRenderer {
                 p.z = mc.player.getZ() + (rng.nextFloat() - 0.5f) * 26.0;
             }
 
-            if (wts.project(p.x, p.y, p.z, ptScratch)) {
-                float depth = Math.max(0.8f, ptScratch[2]);
+            boolean visible = worldSp
+                    ? wts.project(p.x, p.y, p.z, ptScratch)
+                    : true;
+            if (visible) {
+                float px = worldSp ? ptScratch[0] : (float) (((p.phase * 73.0 + p.x * 19.0) % screenW + screenW) % screenW);
+                float py = worldSp ? ptScratch[1] : (float) (((p.phase * 41.0 + p.y * 23.0) % screenH + screenH) % screenH);
+                float depth = worldSp ? Math.max(0.8f, ptScratch[2]) : 2.0f;
                 float screenSz = Math.max(1.2f, Math.min(24f, p.size * 10f / depth));
                 float pulse = 0.55f + 0.45f * (float) Math.sin(p.phase * 1.3f);
-                int baseCol = isSnow ? 0xFFFFFFFF : AetherPalette.lerpArgb(palette.primary, palette.tertiary, 0.5f + 0.5f * (float) Math.sin(p.phase));
-                float px = ptScratch[0];
-                float py = ptScratch[1];
+                int baseCol = isSnow
+                        ? 0xFFFFFFFF
+                        : (randCols
+                            ? AetherPalette.rainbow(p.phase * 0.2f)
+                            : AetherPalette.lerpArgb(palette.primary, palette.tertiary, 0.5f + 0.5f * (float) Math.sin(p.phase)));
                 if (isBokeh) {
                     Render2D.drawCircle(vg, px, py, screenSz * 2.5f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 36f)));
                     Render2D.drawRing(vg, px, py, screenSz * 2.5f, 0.9f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 68f)));
@@ -3186,21 +3277,39 @@ public final class VisualRenderer {
             double oz = lerped.z - e.getZ();
             Box bb = e.getBoundingBox().offset(ox, oy, oz);
 
-            render3DBox(vg, bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ, lineCol, thick, fillCol, false, 0f);
+            int boxCol = lineCol;
+            if (mm.hitboxes.healthColor.isEnabled() && e instanceof LivingEntity le) {
+                float hpRatio = Math.max(0f, Math.min(1f, le.getHealth() / Math.max(1f, le.getMaxHealth())));
+                boxCol = AetherPalette.lerpArgb(0xFFEF4444, 0xFF22C55E, hpRatio);
+            }
+            int boxFill = AetherPalette.withAlpha(boxCol, fillAlpha);
+            render3DBox(vg, bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ, boxCol, thick, boxFill, false, 0f);
 
             if (showEye) {
                 Vec3d rot = e.getRotationVector();
+                double eyeLen = mm.hitboxes.eyeVectorLength.asFloat();
                 double eyeX = lerped.x;
                 double eyeY = e.getEyeY() + oy;
                 double eyeZ = lerped.z;
-                double targetX = eyeX + rot.x * 1.6;
-                double targetY = eyeY + rot.y * 1.6;
-                double targetZ = eyeZ + rot.z * 1.6;
+                double targetX = eyeX + rot.x * eyeLen;
+                double targetY = eyeY + rot.y * eyeLen;
+                double targetZ = eyeZ + rot.z * eyeLen;
 
                 if (wts.project(eyeX, eyeY, eyeZ, ptScratch) && wts.project(targetX, targetY, targetZ, ptScratch2)) {
                     Render2D.drawLine(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1], 1.8f, eyeCol);
                     Render2D.drawCircle(vg, ptScratch2[0], ptScratch2[1], 2.8f, eyeCol);
                     Render2D.drawCircle(vg, ptScratch2[0], ptScratch2[1], 1.4f, 0xFFFFFFFF);
+                }
+            }
+            if (mm.hitboxes.facingAngle.isEnabled()) {
+                double yawRad = Math.toRadians(e.getYaw() + 90f);
+                double spread = 0.45;
+                double r = 0.85;
+                if (wts.project(lerped.x, lerped.y + 0.05, lerped.z, ptScratch)
+                        && wts.project(lerped.x + Math.cos(yawRad - spread) * r, lerped.y + 0.05, lerped.z + Math.sin(yawRad - spread) * r, ptScratch2)
+                        && wts.project(lerped.x + Math.cos(yawRad + spread) * r, lerped.y + 0.05, lerped.z + Math.sin(yawRad + spread) * r, ptScratch3)) {
+                    Render2D.drawLine(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1], 1.4f, AetherPalette.withAlpha(eyeCol, 190));
+                    Render2D.drawLine(vg, ptScratch[0], ptScratch[1], ptScratch3[0], ptScratch3[1], 1.4f, AetherPalette.withAlpha(eyeCol, 190));
                 }
             }
         }
@@ -3392,11 +3501,17 @@ public final class VisualRenderer {
         prevCamZ = cam.z;
 
         float sens = mm.motionBlur.sensitivity.asFloat();
-        float angMag = (float) Math.hypot(dYaw, dPitch) * sens;
+        float angMag = mm.motionBlur.onlyMoving.isEnabled() ? 0f : (float) Math.hypot(dYaw, dPitch) * sens;
         float transSpeed = (float) Math.hypot(camDx, Math.hypot(camDy, camDz)) * 20f * sens;
-        float strength = Math.min(0.85f, (angMag * 0.06f + transSpeed * 0.02f)) * mm.motionBlur.strength.asFloat();
-        float rawOffX = -dYaw * sens * 1.5f;
-        float rawOffY = -dPitch * sens * 1.5f;
+        float modeMul = switch (mm.motionBlur.blurMode.getValue()) {
+            case "Радиальный" -> 1.25f;
+            case "Накопление" -> 1.1f;
+            default -> 1.0f;
+        };
+        float strength = Math.min(0.85f, (angMag * 0.06f + transSpeed * 0.02f) * modeMul) * mm.motionBlur.strength.asFloat();
+        float chrom = 1.0f + mm.motionBlur.chromaticIntensity.asFloat() * 0.4f;
+        float rawOffX = -dYaw * sens * 1.5f * chrom;
+        float rawOffY = -dPitch * sens * 1.5f * chrom;
 
         // Exponential smoothing: kills per-frame jitter, keeps cinematic feel
         if (Float.isNaN(mbSmoothOffX)) {
@@ -3444,19 +3559,21 @@ public final class VisualRenderer {
         float h = titleH + rows.size() * rowH + 10f;
         float x = right ? screenW - w - 8f : 8f;
         float y = 8f;
-        Render2D.drawShadow(vg, x, y, w, h, 9f, 18f, palette.darkMode ? 0x55000000 : 0x2E000000);
-        Render2D.drawRoundedRect(vg, x, y, w, h, 9f, surface);
-        Render2D.drawRoundedOutline(vg, x, y, w, h, 9f, 1f, AetherPalette.withAlpha(palette.outline, 120));
-        Render2D.drawRoundedRect(vg, x, y, w, 3f, 3f, accent);
+        float rad = mm.scoreboard.roundedCorners.isEnabled() ? mm.scoreboard.cornerRadius.asFloat() : 0f;
+        Render2D.drawShadow(vg, x, y, w, h, rad, 18f, palette.darkMode ? 0x55000000 : 0x2E000000);
+        Render2D.drawRoundedRect(vg, x, y, w, h, rad, surface);
+        Render2D.drawRoundedOutline(vg, x, y, w, h, rad, 1f, AetherPalette.withAlpha(palette.outline, 120));
+        Render2D.drawRoundedRect(vg, x, y, w, 3f, Math.min(3f, rad), accent);
         float cy = y + 8f;
         if (titleH > 0f) {
             Render2D.drawTextBold(vg, title, x + w * 0.5f, cy, 10.2f, accent,
                     NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
             cy += titleH;
         }
+        int rowTextCol = mm.scoreboard.textColor.getValue();
         for (String[] r : rows) {
             int valCol = mm.scoreboard.redScores.isEnabled() ? 0xFFFF5F6D : palette.onSurfaceVariant;
-            Render2D.drawTextBold(vg, r[0], x + 10f, cy + rowH * 0.5f, 9.6f, palette.onSurface,
+            Render2D.drawTextBold(vg, r[0], x + 10f, cy + rowH * 0.5f, 9.6f, rowTextCol,
                     NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
             Render2D.drawTextBold(vg, r[1], x + w - 10f, cy + rowH * 0.5f, 9.6f, valCol,
                     NanoVG.NVG_ALIGN_RIGHT | NanoVG.NVG_ALIGN_MIDDLE);

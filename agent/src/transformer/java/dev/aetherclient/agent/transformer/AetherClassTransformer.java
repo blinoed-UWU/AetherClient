@@ -145,7 +145,7 @@ public final class AetherClassTransformer implements ClassFileTransformer {
                 if ("method_55803".equals(name) && "(Lnet/minecraft/class_332;Lnet/minecraft/class_9779;)V".equals(descriptor)) {
                     yield (mv, a, n, d) -> new SuppressAdapter(mv, a, n, d, "shouldHideScoreboard");
                 }
-                if ("method_1736".equals(name)) {
+                if ("method_1736".equals(name) && descriptor.endsWith(")V")) {
                     yield (mv, a, n, d) -> new SuppressAdapter(mv, a, n, d, "shouldHideCrosshair");
                 }
                 yield null;
@@ -330,15 +330,18 @@ public final class AetherClassTransformer implements ClassFileTransformer {
 
         @Override
         protected void onMethodEnter() {
-            // if (AetherBridge.getItemSpinAngle() != 0f) { matrices.multiply(POSITIVE_Y.rotation(angle)); }
-            Label cont = new Label();
+            // float angle = AetherBridge.getItemSpinAngle(); if (angle != 0f) { matrices.multiply(POSITIVE_Y.rotation(angle)); }
+            int angleLocal = newLocal(org.objectweb.asm.Type.FLOAT_TYPE);
             super.visitMethodInsn(INVOKESTATIC, BRIDGE, "getItemSpinAngle", "()F", false);
+            super.visitVarInsn(FSTORE, angleLocal);
+            Label cont = new Label();
+            super.visitVarInsn(FLOAD, angleLocal);
             super.visitInsn(FCONST_0);
             super.visitInsn(FCMPL);
             super.visitJumpInsn(IFEQ, cont);
             super.visitVarInsn(ALOAD, 2); // matrices (class_4587)
             super.visitFieldInsn(GETSTATIC, "net/minecraft/class_7833", "field_40716", "Lnet/minecraft/class_7833;");
-            super.visitMethodInsn(INVOKESTATIC, BRIDGE, "getItemSpinAngle", "()F", false);
+            super.visitVarInsn(FLOAD, angleLocal);
             super.visitMethodInsn(INVOKEINTERFACE, "net/minecraft/class_7833", "rotation", "(F)Lorg/joml/Quaternionf;", true);
             super.visitMethodInsn(INVOKEVIRTUAL, "net/minecraft/class_4587", "method_22907", "(Lorg/joml/Quaternionfc;)V", false);
             super.visitLabel(cont);

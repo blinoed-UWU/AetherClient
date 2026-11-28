@@ -24,19 +24,15 @@ object LoaderBootstrapper {
         onStep(BootstrapState("Инициализация", "Подготовка рабочей директории и конфигурации...", 0.22f))
         Files.createDirectories(LauncherPaths.rootDir)
         Files.createDirectories(LauncherPaths.payloadsDir)
-        delay(320)
 
         onStep(BootstrapState("Проверка среды", "Проверка Java Attach API (jdk.attach)...", 0.54f))
         val attachReady = JvmInjector.isAttachAvailable()
-        delay(300)
 
         onStep(BootstrapState("Подготовка визуала", "Проверка AetherClient payload-агента...", 0.82f))
         val resolvedPayload = resolvePayloadPath(customAgentPath)
         val payloadExists = Files.isRegularFile(resolvedPayload)
-        delay(280)
 
         onStep(BootstrapState("Поиск игры", "Сканирование запущенных процессов Minecraft...", 1.0f))
-        delay(240)
 
         BootstrapResult(
             attachReady = attachReady,
@@ -79,18 +75,13 @@ object LoaderBootstrapper {
     fun extractEmbeddedAgentIfNeeded(target: Path): Boolean {
         if (isExtracted && Files.isRegularFile(target)) return true
         return runCatching {
-            if (Files.isRegularFile(target) && Files.size(target) > 100_000L) {
-                isExtracted = true
-                return true
-            }
-
             val resourceStream = LoaderBootstrapper::class.java.getResourceAsStream("/payload/aether-agent.jar")
                 ?: LoaderBootstrapper::class.java.classLoader.getResourceAsStream("payload/aether-agent.jar")
                 ?: Thread.currentThread().contextClassLoader?.getResourceAsStream("payload/aether-agent.jar")
                 ?: ClassLoader.getSystemResourceAsStream("payload/aether-agent.jar")
 
             if (resourceStream == null) {
-                return false
+                return Files.isRegularFile(target) && Files.size(target) > 100_000L
             }
 
             resourceStream.use { input ->
@@ -104,15 +95,24 @@ object LoaderBootstrapper {
 
                 Files.createDirectories(target.parent)
                 val temp = Files.createTempFile(target.parent, "aether-agent-", ".tmp")
-                Files.write(temp, bytes)
-                Files.move(
-                    temp,
-                    target,
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
-                )
-                println("[LoaderBootstrapper] Extracted embedded aether-agent.jar (${bytes.size} bytes) -> $target")
-                true
+                try {
+                    Files.write(temp, bytes)
+                    try {
+                        Files.move(
+                            temp,
+                            target,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                        )
+                    } catch (_: Exception) {
+                        Files.move(temp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    }
+                    isExtracted = true
+                    println("[LoaderBootstrapper] Extracted embedded aether-agent.jar (${bytes.size} bytes) -> $target")
+                    true
+                } finally {
+                    runCatching { Files.deleteIfExists(temp) }
+                }
             }
         }.getOrElse { err ->
             System.err.println("[LoaderBootstrapper] Failed to extract embedded agent: ${err.message}")

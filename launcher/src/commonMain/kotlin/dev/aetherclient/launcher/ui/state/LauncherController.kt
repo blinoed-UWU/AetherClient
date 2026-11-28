@@ -140,8 +140,12 @@ class LauncherController {
         if (refreshJob?.isActive == true) return
         refreshJob = scope.launch {
             runCatching {
-                payloadPath = LoaderBootstrapper.resolvePayloadPath(settings.customAgentPath)
-                payloadExists = Files.isRegularFile(payloadPath)
+                val (resolvedPayload, exists) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val p = LoaderBootstrapper.resolvePayloadPath(settings.customAgentPath)
+                    p to Files.isRegularFile(p)
+                }
+                payloadPath = resolvedPayload
+                payloadExists = exists
                 val found = JvmInjector.scanProcesses(settings.showAllJvmProcesses)
                 processes = found
                 val livePids = found.mapTo(mutableSetOf()) { it.pid }
@@ -169,7 +173,10 @@ class LauncherController {
                 if (currentInject is InjectState.Success) {
                     val pidNum = currentInject.pid.toLongOrNull() ?: -1L
                     val isAlive = currentInject.pid in livePids || (pidNum > 0 && ProcessHandle.of(pidNum).map { it.isAlive }.orElse(false))
-                    if (!isAlive) {
+                    val stillActive = isAlive && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        JvmInjector.isClientActive(currentInject.pid)
+                    }
+                    if (!stillActive) {
                         injectState = InjectState.Idle
                     }
                 } else if (
@@ -468,54 +475,60 @@ class LauncherController {
         private set
 
     fun cleanTraces(cleanLogsAndCaches: Boolean = true, wipeConfigs: Boolean = false, selfDestruct: Boolean = false) {
-        scope.launch(Dispatchers.IO) {
+        scope.launch {
             runCatching {
-                if (cleanLogsAndCaches) {
-                    if (Files.exists(LauncherPaths.logsDir)) {
-                        Files.walk(LauncherPaths.logsDir).sorted(Comparator.reverseOrder()).forEach {
-                            if (it != LauncherPaths.logsDir) runCatching { Files.deleteIfExists(it) }
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    if (cleanLogsAndCaches) {
+                        if (Files.exists(LauncherPaths.logsDir)) {
+                            Files.walk(LauncherPaths.logsDir).use { walk ->
+                                walk.sorted(Comparator.reverseOrder()).forEach {
+                                    if (it != LauncherPaths.logsDir) runCatching { Files.deleteIfExists(it) }
+                                }
+                            }
                         }
-                    }
-                    if (Files.exists(LauncherPaths.payloadsDir)) {
-                        Files.walk(LauncherPaths.payloadsDir).sorted(Comparator.reverseOrder()).forEach {
-                            if (it != LauncherPaths.payloadsDir) runCatching { Files.deleteIfExists(it) }
+                        if (Files.exists(LauncherPaths.payloadsDir)) {
+                            Files.walk(LauncherPaths.payloadsDir).use { walk ->
+                                walk.sorted(Comparator.reverseOrder()).forEach {
+                                    if (it != LauncherPaths.payloadsDir) runCatching { Files.deleteIfExists(it) }
+                                }
+                            }
                         }
-                    }
-                    val tmpDir = java.nio.file.Paths.get(System.getProperty("java.io.tmpdir", "/tmp"))
-                    if (Files.exists(tmpDir)) {
-                        runCatching {
-                            Files.list(tmpDir).use { stream ->
-                                stream.filter { 
-                                    val name = it.fileName.toString()
-                                    name.startsWith("aether") || name.startsWith(".java_pid") || name.startsWith(".attach_pid")
-                                }.forEach { runCatching { Files.deleteIfExists(it) } }
+                        val tmpDir = java.nio.file.Paths.get(System.getProperty("java.io.tmpdir", "/tmp"))
+                        if (Files.exists(tmpDir)) {
+                            runCatching {
+                                Files.list(tmpDir).use { stream ->
+                                    stream.filter { it.fileName.toString().startsWith("aether") }
+                                        .forEach { runCatching { Files.deleteIfExists(it) } }
+                                }
                             }
                         }
                     }
-                }
 
-                if (wipeConfigs) {
-                    if (Files.exists(LauncherPaths.configsDir)) {
-                        Files.walk(LauncherPaths.configsDir).sorted(Comparator.reverseOrder()).forEach {
-                            if (it != LauncherPaths.configsDir) runCatching { Files.deleteIfExists(it) }
+                    if (wipeConfigs) {
+                        if (Files.exists(LauncherPaths.configsDir)) {
+                            Files.walk(LauncherPaths.configsDir).use { walk ->
+                                walk.sorted(Comparator.reverseOrder()).forEach {
+                                    if (it != LauncherPaths.configsDir) runCatching { Files.deleteIfExists(it) }
+                                }
+                            }
                         }
+                        runCatching { Files.deleteIfExists(LauncherPaths.stateFile) }
                     }
-                    runCatching { Files.deleteIfExists(LauncherPaths.stateFile) }
-                }
 
-                if (selfDestruct) {
-                    val codeSource = LauncherController::class.java.protectionDomain?.codeSource?.location?.toURI()?.let { java.nio.file.Paths.get(it) }
-                    val isWindows = PlatformInfo.os == OsType.WINDOWS
-                    if (isWindows) {
-                        val exePath = codeSource?.toString() ?: ""
-                        val cacheDir = LauncherPaths.rootDir.toString()
-                        ProcessBuilder("cmd.exe", "/c", "timeout /t 1 /nobreak >nul & del /f /q \"$exePath\" & rmdir /s /q \"$cacheDir\"").start()
-                    } else {
-                        val path = codeSource?.toString() ?: ""
-                        val cacheDir = LauncherPaths.rootDir.toString()
-                        ProcessBuilder("sh", "-c", "sleep 1; rm -f '$path'; rm -rf '$cacheDir'").start()
+                    if (selfDestruct) {
+                        val codeSource = LauncherController::class.java.protectionDomain?.codeSource?.location?.toURI()?.let { java.nio.file.Paths.get(it) }
+                        val isWindows = PlatformInfo.os == OsType.WINDOWS
+                        if (isWindows) {
+                            val exePath = codeSource?.toString() ?: ""
+                            val cacheDir = LauncherPaths.rootDir.toString()
+                            ProcessBuilder("cmd.exe", "/c", "timeout /t 1 /nobreak >nul & del /f /q \"$exePath\" & rmdir /s /q \"$cacheDir\"").start()
+                        } else {
+                            val path = codeSource?.toString() ?: ""
+                            val cacheDir = LauncherPaths.rootDir.toString()
+                            ProcessBuilder("sh", "-c", "sleep 1; rm -f \"$1\"; rm -rf \"$2\"", "aether-clean", path, cacheDir).start()
+                        }
+                        System.exit(0)
                     }
-                    System.exit(0)
                 }
 
                 traceCleanBanner = if (settings.language.equals("EN", ignoreCase = true)) {
@@ -538,14 +551,11 @@ class LauncherController {
     }
 
     fun close() {
-        // Flush a pending debounced settings save before shutting down.
+        val hadPendingSave = settingsSaveJob?.isActive == true
         settingsSaveJob?.cancel()
-        runCatching {
-            if (settingsSaveJob?.isCompleted != true) {
-                LauncherStateStore.save(settings)
-            }
+        if (hadPendingSave) {
+            runCatching { LauncherStateStore.save(settings) }
         }
         scope.cancel()
-        runCatching { dev.aetherclient.launcher.core.network.HttpClientFactory.client.close() }
     }
 }

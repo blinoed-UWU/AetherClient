@@ -90,7 +90,7 @@ fun main() = application {
         }
 
         val settings = controller.settings
-        var cursorPos by remember { mutableStateOf(Offset.Unspecified) }
+        val cursorPos = Offset.Unspecified
 
         AetherTheme(
             seedColorHex = settings.seedColorHex,
@@ -100,16 +100,10 @@ fun main() = application {
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(6.dp)
-                    .onPointerEvent(PointerEventType.Move) { event ->
-                        cursorPos = event.changes.firstOrNull()?.position ?: Offset.Unspecified
-                    }
-                    .onPointerEvent(PointerEventType.Exit) {
-                        cursorPos = Offset.Unspecified
-                    },
-                shape = RoundedCornerShape(30.dp),
+                    .padding(10.dp),
+                shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 8.dp,
+                shadowElevation = 10.dp,
                 border = BorderStroke(
                     width = 1.dp,
                     brush = Brush.linearGradient(

@@ -38,8 +38,13 @@ class LauncherCoreTest {
 
     @Test
     fun `resolvePayloadPath respects custom agent path`() {
-        val resolved = LoaderBootstrapper.resolvePayloadPath("/tmp/my-aether-agent.jar")
-        assertEquals(Paths.get("/tmp/my-aether-agent.jar"), resolved)
+        val tempFile = Files.createTempFile("my-aether-agent-", ".jar")
+        try {
+            val resolved = LoaderBootstrapper.resolvePayloadPath(tempFile.toString())
+            assertEquals(tempFile, resolved)
+        } finally {
+            Files.deleteIfExists(tempFile)
+        }
     }
 
     @Test
