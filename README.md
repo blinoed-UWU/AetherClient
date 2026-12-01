@@ -36,6 +36,10 @@
 - **Dual Kawase Multi-Pass Blur**: GPU-accelerated background blur isolating menus and widgets from 3D world geometry.
 - **Responsive Theme Engine**: Fluid color gradients, customizable accent hues, dynamic rounded corner geometry, and fully scalable HUD elements.
 - **Interactive Drag & Snap HUD**: Pixel-perfect HUD repositioning with automatic grid magnetic snapping.
+- **Next-Gen HUD Suite**:
+  - **Dynamic Island (`DynamicIslandHud`)**: Compact pill-shaped live status indicator for active server, FPS, and session state.
+  - **Custom Hotbar (`CustomHotbarModule`)**: Frosted glass hotbar replacement with smooth active-slot glide animation.
+  - **Session Stats (`SessionStatsHud`)**, **Combo Counter (`ComboCounterHud`)**, **Cooldowns (`CooldownsHud`)**, and **Hotkeys (`HotkeysHud`)**.
 
 ---
 
@@ -73,6 +77,12 @@
   - Disable equip resets on slot switch and attack-only swing suppression.
 - **NoRender Overrides**:
   - Suppress screen-obstructing effects: Totem pop animation, Pumpkin overlay, blindness/fog, and explosion flashes.
+- **3D Waypoints (`WaypointsModule`)**:
+  - Distance-scaled 3D world markers and off-screen edge indicators for saved coordinates.
+- **Visual FX & Focus**:
+  - **HP Focus (`HpFocusModule`)**: Dynamic low-health vignette and edge pulse.
+  - **Totem Effects (`TotemEffectsModule`)**: Customizable visual feedback on totem activation.
+  - **World Particles (`WorldParticles`)** & **Kill Effect (`KillEffect`)**: Configurable atmospheric and combat particle effects.
 
 ---
 
@@ -116,7 +126,8 @@ Choose the distribution suited for your operating system:
 | :--- | :---: | :--- | :---: |
 | **Linux** | `.AppImage` | Portable self-contained binary with bundled JRE | [AetherLauncher.AppImage](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.AppImage) |
 | **Windows** | `.exe` | Native x64 launcher executable with embedded agent extraction | [AetherLauncher.exe](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.exe) |
-| **Cross-Platform** | `.jar` | Universal executable JAR (requires Java 21+) | [AetherLauncher.jar](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.jar) |
+- **Cross-Platform** | `.jar` | Universal executable JAR (requires Java 21+) | [AetherLauncher.jar](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.jar) |
+| **Bundle Archive** | `.zip` | All-in-one archive (`AppImage`, `Launcher JAR`, `Agent JAR`) | [AetherLauncher.zip](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.zip) |
 | **Fabric Agent** | `.jar` | Standalone Java agent for custom JVM argument injection | [aether-agent.jar](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/aether-agent.jar) |
 
 ### Option A: Native Launcher (Recommended)
@@ -219,7 +230,6 @@ flowchart TD
 ## 🎮 Configuration & Controls
 
 - **`Right Shift`**: Open / Close the Liquid Glass ClickGUI.
-- **`Triple Swap Hotkey`** (Configurable in ClickGUI): Hold to invoke the 3-way circular selector.
 - **In-Game Chat Commands**:
   - `.friend add <username>`: Add player to whitelist (bypasses ESP alert, enables AutoTpAccept).
   - `.friend remove <username>`: Remove player from whitelist.

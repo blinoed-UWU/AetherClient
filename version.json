@@ -6,7 +6,8 @@
     "windowsExe": "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.exe",
     "linuxAppImage": "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.AppImage",
     "launcherJar": "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.jar",
-    "agentJar": "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/aether-agent.jar"
+    "agentJar": "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/aether-agent.jar",
+    "zipArchive": "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.zip"
   },
-  "releaseNotes": "AetherClient 1.0.0 - Тройной радиальный свап, OTA авто-обновления, очистка следов, 3D визуалы, импорт/экспорт конфигов по коду"
+  "releaseNotes": "AetherClient v1.1.0-beta.1 (Launcher 1.2.0) — Новые HUD и визуальные модули (Waypoints, CustomHotbar, HpFocus, TotemEffects, ComboCounterHud, DynamicIslandHud, SessionStatsHud, WorldParticles, KillEffect, CooldownsHud, HotkeysHud), Material 3 + Liquid Glass лаунчер, OTA авто-обновления, очистка следов, импорт/экспорт конфигов"
 }
