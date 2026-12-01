@@ -44,6 +44,10 @@ public final class AutoToolModule extends Module {
 
         boolean isMining = mc.options.attackKey.isPressed() && mc.crosshairTarget != null
                 && mc.crosshairTarget.getType() == HitResult.Type.BLOCK;
+        if (ignoreWeapons.isEnabled() && mc.crosshairTarget != null
+                && mc.crosshairTarget.getType() == HitResult.Type.ENTITY) {
+            isMining = false;
+        }
 
         if (isMining) {
             BlockHitResult bhr = (BlockHitResult) mc.crosshairTarget;

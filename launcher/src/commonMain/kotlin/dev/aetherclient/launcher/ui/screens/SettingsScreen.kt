@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.AlertDialog
@@ -44,8 +45,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -234,11 +238,15 @@ fun SettingsScreen(controller: LauncherController) {
                     }
                 }
                 val trimmedCustom = pathText.trim()
-                val parsedCustom = if (trimmedCustom.isNotEmpty()) {
-                    runCatching { Paths.get(trimmedCustom) }.getOrNull()
-                } else null
-                val customPathInvalid = trimmedCustom.isNotEmpty() &&
-                    (parsedCustom == null || !Files.isRegularFile(parsedCustom))
+                val parsedCustom = remember(trimmedCustom) {
+                    if (trimmedCustom.isNotEmpty()) runCatching { Paths.get(trimmedCustom) }.getOrNull() else null
+                }
+                val customPathExists by produceState(initialValue = true, key1 = parsedCustom) {
+                    value = if (parsedCustom == null) false else withContext(Dispatchers.IO) {
+                        Files.isRegularFile(parsedCustom)
+                    }
+                }
+                val customPathInvalid = trimmedCustom.isNotEmpty() && (parsedCustom == null || !customPathExists)
 
                 OutlinedTextField(
                     value = pathText,
@@ -326,14 +334,15 @@ fun SettingsScreen(controller: LauncherController) {
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
-                            Text(
-                                text = "✕",
+                            Box(
                                 modifier = Modifier
+                                    .size(32.dp)
                                     .clip(CircleShape)
-                                    .clickable { controller.dismissConfigResetBanner() }
-                                    .padding(4.dp),
-                                style = MaterialTheme.typography.labelMedium
-                            )
+                                    .clickable { controller.dismissConfigResetBanner() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                 }
@@ -407,7 +416,10 @@ fun SettingsScreen(controller: LauncherController) {
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = tr("Текущая версия: v1.2.0 • GitHub Releases", "Current version: v1.2.0 • GitHub Releases"),
+                            text = tr(
+                                "Текущая версия: v${dev.aetherclient.launcher.core.update.UpdateManager.CURRENT_VERSION} • GitHub Releases",
+                                "Current version: v${dev.aetherclient.launcher.core.update.UpdateManager.CURRENT_VERSION} • GitHub Releases"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -431,14 +443,15 @@ fun SettingsScreen(controller: LauncherController) {
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = "✕",
+                            Box(
                                 modifier = Modifier
+                                    .size(32.dp)
                                     .clip(CircleShape)
-                                    .clickable { controller.dismissUpdateBanner() }
-                                    .padding(4.dp),
-                                style = MaterialTheme.typography.labelMedium
-                            )
+                                    .clickable { controller.dismissUpdateBanner() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                 }
@@ -516,14 +529,15 @@ fun SettingsScreen(controller: LauncherController) {
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = "✕",
+                            Box(
                                 modifier = Modifier
+                                    .size(32.dp)
                                     .clip(CircleShape)
-                                    .clickable { controller.dismissTraceCleanBanner() }
-                                    .padding(4.dp),
-                                style = MaterialTheme.typography.labelMedium
-                            )
+                                    .clickable { controller.dismissTraceCleanBanner() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                 }

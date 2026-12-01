@@ -23,17 +23,17 @@ object PlatformInfo {
     }
 
     fun openDirectory(path: Path) {
-        Files.createDirectories(path)
         runCatching {
+            Files.createDirectories(path)
             if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
                 Desktop.getDesktop().open(path.toFile())
                 return
             }
-        }
-        when (os) {
-            OsType.LINUX -> ProcessBuilder("xdg-open", path.toAbsolutePath().toString()).start()
-            OsType.MACOS -> ProcessBuilder("open", path.toAbsolutePath().toString()).start()
-            OsType.WINDOWS -> ProcessBuilder("explorer", path.toAbsolutePath().toString()).start()
+            when (os) {
+                OsType.LINUX -> ProcessBuilder("xdg-open", path.toAbsolutePath().toString()).start()
+                OsType.MACOS -> ProcessBuilder("open", path.toAbsolutePath().toString()).start()
+                OsType.WINDOWS -> ProcessBuilder("explorer", path.toAbsolutePath().toString()).start()
+            }
         }
     }
 }

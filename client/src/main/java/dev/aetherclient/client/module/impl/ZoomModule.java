@@ -23,6 +23,7 @@ public final class ZoomModule extends Module {
 
     private double savedFov = -1.0;
     private double currentFov = -1.0;
+    private double savedSensitivity = -1.0;
 
     public ZoomModule() {
         super("zoom", "Приближение", "Плавный кинематографический зум камеры с регулировкой колесиком и кино-виньеткой", Category.VISUAL, GLFW.GLFW_KEY_C);
@@ -45,20 +46,32 @@ public final class ZoomModule extends Module {
     @Override
     protected void onEnable() {
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc != null && mc.options != null && savedFov < 0) {
-            savedFov = mc.options.getFov().getValue();
-            currentFov = savedFov;
+        if (mc != null && mc.options != null) {
+            if (savedFov < 0) {
+                savedFov = mc.options.getFov().getValue();
+                currentFov = savedFov;
+            }
+            if (mouseSensitivityReduction.isEnabled() && savedSensitivity < 0) {
+                savedSensitivity = mc.options.getMouseSensitivity().getValue();
+                mc.options.getMouseSensitivity().setValue(Math.max(0.05, savedSensitivity * sensitivityRatio.getValue()));
+            }
         }
     }
 
     @Override
     protected void onDisable() {
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc != null && mc.options != null && savedFov > 0) {
-            mc.options.getFov().setValue((int) Math.round(savedFov));
+        if (mc != null && mc.options != null) {
+            if (savedFov > 0) {
+                mc.options.getFov().setValue((int) Math.round(savedFov));
+            }
+            if (savedSensitivity >= 0) {
+                mc.options.getMouseSensitivity().setValue(savedSensitivity);
+            }
         }
         savedFov = -1.0;
         currentFov = -1.0;
+        savedSensitivity = -1.0;
     }
 
     @Override

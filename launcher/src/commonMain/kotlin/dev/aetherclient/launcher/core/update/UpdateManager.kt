@@ -28,18 +28,26 @@ object UpdateManager {
             val conn = URI.create(VERSION_URL).toURL().openConnection() as java.net.HttpURLConnection
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
-            val json = conn.inputStream.bufferedReader().use { it.readText() }
-            val verMatcher = Pattern.compile("\"version\"\\s*:\\s*\"([^\"]+)\"").matcher(json)
-            val notesMatcher = Pattern.compile("\"releaseNotes\"\\s*:\\s*\"([^\"]+)\"").matcher(json)
-            val jarMatcher = Pattern.compile("\"launcherJar\"\\s*:\\s*\"([^\"]+)\"").matcher(json)
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    error("Update check failed with HTTP $code")
+                }
+                val json = conn.inputStream.bufferedReader().use { it.readText() }
+                val verMatcher = Pattern.compile("\"version\"\\s*:\\s*\"([^\"]+)\"").matcher(json)
+                val notesMatcher = Pattern.compile("\"releaseNotes\"\\s*:\\s*\"([^\"]+)\"").matcher(json)
+                val jarMatcher = Pattern.compile("\"launcherJar\"\\s*:\\s*\"([^\"]+)\"").matcher(json)
 
-            val remoteVer = if (verMatcher.find()) verMatcher.group(1) else CURRENT_VERSION
-            val notes = if (notesMatcher.find()) notesMatcher.group(1) else "Новая версия AetherClient"
-            val downloadUrl = if (jarMatcher.find()) jarMatcher.group(1)
-            else "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.jar"
+                val remoteVer = if (verMatcher.find()) verMatcher.group(1) else CURRENT_VERSION
+                val notes = if (notesMatcher.find()) notesMatcher.group(1) else "Новая версия AetherClient"
+                val downloadUrl = if (jarMatcher.find()) jarMatcher.group(1)
+                else "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.jar"
 
-            val available = isNewer(remoteVer, CURRENT_VERSION)
-            UpdateInfo(remoteVer, notes, downloadUrl, available)
+                val available = isNewer(remoteVer, CURRENT_VERSION)
+                UpdateInfo(remoteVer, notes, downloadUrl, available)
+            } finally {
+                conn.disconnect()
+            }
         }
     }
 
@@ -87,7 +95,11 @@ object UpdateManager {
                     }
                 }
 
-                Files.move(tempJar, targetJar, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                try {
+                    Files.move(tempJar, targetJar, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } catch (_: Exception) {
+                    Files.move(tempJar, targetJar, StandardCopyOption.REPLACE_EXISTING)
+                }
                 targetJar
             } catch (t: Throwable) {
                 Files.deleteIfExists(tempJar)

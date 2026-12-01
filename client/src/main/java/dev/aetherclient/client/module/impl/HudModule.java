@@ -23,6 +23,7 @@ public final class HudModule extends Module {
     public final BooleanSetting hotkeys = addSetting(new BooleanSetting("hotkeys", "Бинды", true).withEn("Keybinds"));
     public final BooleanSetting dynamicIsland = addSetting(new BooleanSetting("dynamic_island", "Dynamic Island", true).withEn("Dynamic Island"));
     public final BooleanSetting sessionStats = addSetting(new BooleanSetting("session_stats", "Статистика сессии", false).withEn("Session Stats"));
+    public final BooleanSetting comboCounter = addSetting(new BooleanSetting("combo_counter", "Комбо и дистанция", true).withEn("Combo & Reach"));
     public final BooleanSetting blurHud = addSetting(new BooleanSetting("hud_blur", "Размытие виджетов", true).withEn("Widget Blur"));
     public final NumberSetting glassOpacity = addSetting(new NumberSetting("hud_opacity", "Плотность стекла", 0.64, 0.25, 0.92, 0.02).withEn("Glass Opacity"));
     public final NumberSetting scaleWatermark = addSetting(new NumberSetting("scale_watermark", "Масштаб: Знак", 1.0, 0.5, 3.0, 0.1).withEn("Scale: Watermark"));
@@ -43,6 +44,7 @@ public final class HudModule extends Module {
     public final NumberSetting scaleHotkeys = addSetting(new NumberSetting("scale_hotkeys", "Масштаб: Бинды", 1.0, 0.5, 3.0, 0.1).withEn("Scale: Hotkeys"));
     public final NumberSetting scaleDynamicIsland = addSetting(new NumberSetting("scale_dynamic_island", "Масштаб: Dynamic Island", 1.0, 0.5, 2.5, 0.1).withEn("Scale: Dynamic Island"));
     public final NumberSetting scaleSessionStats = addSetting(new NumberSetting("scale_session_stats", "Масштаб: Сессия", 1.0, 0.5, 2.5, 0.1).withEn("Scale: Session"));
+    public final NumberSetting scaleComboCounter = addSetting(new NumberSetting("scale_combo", "Масштаб: Комбо", 1.0, 0.5, 2.5, 0.1).withEn("Scale: Combo"));
     public final NumberSetting hudScale = addSetting(new NumberSetting("hud_scale", "Масштаб HUD", 1.0, 0.65, 1.80, 0.05).withEn("Global HUD Scale"));
 
     public HudModule() {

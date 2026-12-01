@@ -39,5 +39,14 @@ public final class AntiBlindModule extends Module {
         if (removeBadOmen.isEnabled() && mc.player.hasStatusEffect(StatusEffects.BAD_OMEN)) {
             mc.player.removeStatusEffect(StatusEffects.BAD_OMEN);
         }
+        if (removeSlownessFov.isEnabled() && mc.player.hasStatusEffect(StatusEffects.SLOWNESS)) {
+            mc.player.removeStatusEffect(StatusEffects.SLOWNESS);
+        }
+        if (removeWither.isEnabled() && mc.player.hasStatusEffect(StatusEffects.WITHER)) {
+            mc.player.removeStatusEffect(StatusEffects.WITHER);
+        }
+        if (removePoison.isEnabled() && mc.player.hasStatusEffect(StatusEffects.POISON)) {
+            mc.player.removeStatusEffect(StatusEffects.POISON);
+        }
     }
 }

@@ -45,7 +45,6 @@ class LauncherController {
     private var refreshJob: Job? = null
     private var radarJob: Job? = null
     private var lastInjectAttemptMs = 0L
-    private var lastInjectSuccessMs = 0L
     private var autoInjectedPids = mutableSetOf<String>()
     private val preAgentSyncPids = mutableSetOf<String>()
     private var userPickedMode = false
@@ -105,7 +104,7 @@ class LauncherController {
         scope.launch {
             runCatching {
                 val res = LoaderBootstrapper.runBootstrap(settings.customAgentPath) { step ->
-                    bootstrapState = step
+                    scope.launch { bootstrapState = step }
                 }
                 attachReady = res.attachReady
                 payloadPath = res.payloadPath
@@ -188,7 +187,6 @@ class LauncherController {
                     autoInjectedPids.add(target.pid)
                     if (JvmInjector.isClientActive(target.pid)) {
                         preAgentSyncPids.add(target.pid)
-                        lastInjectSuccessMs = System.currentTimeMillis()
                         injectState = InjectState.Success(target.pid)
                     }
                 }
@@ -203,7 +201,6 @@ class LauncherController {
                     injectState == InjectState.Idle &&
                     target.pid !in autoInjectedPids
                 ) {
-                    autoInjectedPids.add(target.pid)
                     injectIntoSelected()
                 }
             }
@@ -319,7 +316,6 @@ class LauncherController {
             )
             result.fold(
                 onSuccess = {
-                    lastInjectSuccessMs = System.currentTimeMillis()
                     autoInjectedPids.add(target.pid)
                     injectState = InjectState.Success(target.pid)
                     if (settings.minimizeAfterInject) {
@@ -347,16 +343,18 @@ class LauncherController {
 
     fun updateSettings(newSettings: LoaderSettings) {
         settings = newSettings
-        payloadPath = LoaderBootstrapper.resolvePayloadPath(newSettings.customAgentPath)
-        payloadExists = Files.isRegularFile(payloadPath)
-        // Debounced disk write on Dispatchers.IO: updateSettings fires on every
-        // keystroke, a synchronous save per character froze the UI and hammered disk.
+        // Debounced disk write & payload resolution on Dispatchers.IO:
+        // updateSettings fires on every keystroke.
         settingsSaveJob?.cancel()
         settingsSaveJob = scope.launch {
             kotlinx.coroutines.delay(400) // debounce window
-            kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val (resolvedPath, exists) = kotlinx.coroutines.withContext(Dispatchers.IO) {
                 runCatching { LauncherStateStore.save(settings) }
+                val p = LoaderBootstrapper.resolvePayloadPath(newSettings.customAgentPath)
+                p to Files.isRegularFile(p)
             }
+            payloadPath = resolvedPath
+            payloadExists = exists
         }
     }
 
@@ -369,12 +367,13 @@ class LauncherController {
 
     fun resetClientConfig() {
         scope.launch {
-            kotlinx.coroutines.withContext(Dispatchers.IO) { resetClientConfigBlocking() }
+            val banner = kotlinx.coroutines.withContext(Dispatchers.IO) { resetClientConfigBlocking() }
+            configResetBanner = banner
         }
     }
 
-    private fun resetClientConfigBlocking() {
-        runCatching {
+    private fun resetClientConfigBlocking(): String {
+        return runCatching {
             val configsDir = LauncherPaths.configsDir
             if (Files.exists(configsDir)) {
                 Files.list(configsDir).use { stream ->
@@ -385,13 +384,13 @@ class LauncherController {
                     }
                 }
             }
-            configResetBanner = if (settings.language.equals("EN", ignoreCase = true)) {
+            if (settings.language.equals("EN", ignoreCase = true)) {
                 "Client config has been reset to defaults!"
             } else {
                 "Конфиг клиента успешно сброшен к заводским настройкам!"
             }
-        }.onFailure { err ->
-            configResetBanner = "Ошибка сброса: ${err.message}"
+        }.getOrElse { err ->
+            "Ошибка сброса: ${err.message}"
         }
     }
 
@@ -449,7 +448,7 @@ class LauncherController {
         updateProgress = 0f
         scope.launch {
             dev.aetherclient.launcher.core.update.UpdateManager.downloadUpdate(info.downloadUrl) { prog ->
-                updateProgress = prog
+                scope.launch { updateProgress = prog }
             }.fold(
                 onSuccess = {
                     isDownloadingUpdate = false

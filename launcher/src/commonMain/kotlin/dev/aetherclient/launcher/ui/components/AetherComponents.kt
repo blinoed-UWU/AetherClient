@@ -217,17 +217,9 @@ fun AetherAvatar(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (hovered) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
-    )
 
     Box(
-        modifier = modifier
-            .size(size)
-            .liquidJelly(maxMagneticPullPx = 4f, maxDragPx = 12f, hoverScale = 1.06f),
+        modifier = modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
         if (glow) {
@@ -237,7 +229,7 @@ fun AetherAvatar(
                     .blur(18.dp)
                     .background(
                         Brush.radialGradient(
-                            colors = listOf(primary.copy(alpha = 0.55f), tertiary.copy(alpha = 0.25f), Color.Transparent)
+                            colors = listOf(primary.copy(alpha = 0.42f), tertiary.copy(alpha = 0.20f), Color.Transparent)
                         ),
                         shape = CircleShape
                     )
@@ -249,7 +241,6 @@ fun AetherAvatar(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(size)
-                .scale(scale)
                 .clip(RoundedCornerShape(cornerRadius))
                 .border(
                     width = 1.dp,
@@ -290,11 +281,9 @@ fun LiquidGlassBackground(
             .fillMaxSize()
             .background(colorScheme.surface)
     ) {
-        // Blurred drifting liquid glass color orbs
+        // Drifting liquid glass color orbs (soft radial gradients without 60fps Gaussian blur pass)
         Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(72.dp)
+            modifier = Modifier.fillMaxSize()
         ) {
             val w = size.width
             val h = size.height
@@ -312,8 +301,8 @@ fun LiquidGlassBackground(
                 y = h * (0.86f + 0.08f * sin(phase + 1.2f))
             )
 
-            val alphaMain = if (isDark) 0.42f else 0.30f
-            val alphaSec = if (isDark) 0.34f else 0.24f
+            val alphaMain = if (isDark) 0.22f else 0.18f
+            val alphaSec = if (isDark) 0.16f else 0.14f
 
             drawCircle(
                 brush = Brush.radialGradient(
@@ -486,10 +475,7 @@ fun ElasticActionChip(
     var localPointer by remember { mutableStateOf(Offset.Unspecified) }
     val activeHover = hovered || pointerHovered
 
-    val horizontalPad by animateDpAsState(
-        targetValue = if (activeHover) 18.dp else 13.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
-    )
+    val horizontalPad = 14.dp
     val bg by animateColorAsState(
         targetValue = if (activeHover) MaterialTheme.colorScheme.primaryContainer else containerColor.copy(alpha = 0.72f),
         animationSpec = tween(180)
@@ -499,17 +485,12 @@ fun ElasticActionChip(
         animationSpec = tween(180)
     )
 
-    val borderBrush = if (activeHover && localPointer != Offset.Unspecified) {
-        Brush.radialGradient(
-            colors = listOf(Color.White.copy(alpha = 0.75f), MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), Color.White.copy(alpha = 0.12f)),
-            center = localPointer,
-            radius = 120f
+    val borderBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (activeHover) 0.34f else 0.16f),
+            Color.White.copy(alpha = 0.06f)
         )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(Color.White.copy(alpha = if (activeHover) 0.32f else 0.14f), Color.White.copy(alpha = 0.08f))
-        )
-    }
+    )
 
     Surface(
         onClick = onClick,

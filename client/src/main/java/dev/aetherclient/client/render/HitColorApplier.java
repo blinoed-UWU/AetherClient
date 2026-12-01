@@ -48,7 +48,16 @@ public final class HitColorApplier {
             if (img == null) return;
 
             int targetColor;
+            boolean typeAllowed = true;
             if (module.isEnabled()) {
+                String tt = module.targetType.getValue();
+                if (mc.crosshairTarget instanceof net.minecraft.util.hit.EntityHitResult ehr) {
+                    boolean isPlayer = ehr.getEntity() instanceof net.minecraft.entity.player.PlayerEntity;
+                    if ("Только игроки".equals(tt) && !isPlayer) typeAllowed = false;
+                    else if ("Только мобы".equals(tt) && isPlayer) typeAllowed = false;
+                }
+            }
+            if (module.isEnabled() && typeAllowed) {
                 int col = palette.resolvePalette(module.palette.getValue(), module.color.getValue(), globalTime, module.colorSpeed.asFloat());
                 float intensity = module.intensity.asFloat();
                 int alpha = Math.max(20, Math.min(255, Math.round(intensity * 210f)));

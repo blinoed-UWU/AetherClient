@@ -57,6 +57,7 @@ public final class AetherClientMain {
 
     private final KeystrokesHud keystrokesHud;
     private final TargetHudElement targetHud;
+    private final dev.aetherclient.client.hud.impl.ComboCounterHud comboCounterHud;
     private final List<HudElement> hudElements;
     private final ClickGuiController clickGuiController;
     private final dev.aetherclient.client.gui.TripleSwapOverlay tripleSwapOverlay;
@@ -105,10 +106,11 @@ public final class AetherClientMain {
         dev.aetherclient.client.hud.impl.HotkeysHud hotkeys = new dev.aetherclient.client.hud.impl.HotkeysHud(moduleManager, moduleManager.hud);
         dev.aetherclient.client.hud.impl.DynamicIslandHud dynamicIsland = new dev.aetherclient.client.hud.impl.DynamicIslandHud(moduleManager.hud);
         dev.aetherclient.client.hud.impl.SessionStatsHud sessionStats = new dev.aetherclient.client.hud.impl.SessionStatsHud(moduleManager.hud);
+        this.comboCounterHud = new dev.aetherclient.client.hud.impl.ComboCounterHud(moduleManager.hud);
         this.hudElements = List.of(
                 watermark, coords, keystrokesHud, armor, arrayList, targetHud,
                 potions, radar, stats, compass, speedometer, fpsPing, inventory, armorPro,
-                cooldowns, hotkeys, dynamicIsland, sessionStats
+                cooldowns, hotkeys, dynamicIsland, sessionStats, comboCounterHud
         );
 
         configManager.loadClientConfig(moduleManager, hudElements);
@@ -431,6 +433,10 @@ public final class AetherClientMain {
             for (Module m : moduleManager.getModules()) {
                 if (m == moduleManager.clickGui) continue;
                 if (m.getKeybind().getValue() == key) {
+                    if (m == moduleManager.zoom && "Удержание".equals(moduleManager.zoom.zoomMode.getValue())) {
+                        if (!m.isEnabled()) m.setEnabled(true);
+                        continue;
+                    }
                     m.toggle();
                     soundEngine.playToggle(
                             mc,
@@ -451,6 +457,13 @@ public final class AetherClientMain {
             if (moduleManager.fastSwap.key.getValue() == key) {
                 moduleManager.fastSwap.triggerSwap(mc);
                 return true;
+            }
+        }
+        if (action == GLFW.GLFW_RELEASE && mc.currentScreen == null && key != GLFW.GLFW_KEY_UNKNOWN) {
+            if (key == moduleManager.zoom.getKeybind().getValue()
+                    && "Удержание".equals(moduleManager.zoom.zoomMode.getValue())
+                    && moduleManager.zoom.isEnabled()) {
+                moduleManager.zoom.setEnabled(false);
             }
         }
         return false;
@@ -497,6 +510,7 @@ public final class AetherClientMain {
             }
             if (button == 0 && mc.crosshairTarget instanceof EntityHitResult ehr) {
                 targetHud.onAttackEntity(ehr.getEntity());
+                comboCounterHud.onAttackEntity(ehr.getEntity(), mc.player);
                 visualRenderer.onAttackEntity(ehr.getEntity());
                 if (moduleManager.hitSound.isEnabled()) {
                     soundEngine.playHitSound(mc, moduleManager.hitSound.sound.getValue(),
@@ -790,6 +804,9 @@ public final class AetherClientMain {
 
         int side = arm == net.minecraft.util.Arm.RIGHT ? 1 : -1;
         float progress = Math.max(0f, Math.min(1f, swingProgress * moduleManager.swingAnimation.swingSpeed.asFloat() * moduleManager.viewmodel.swingMultiplier.asFloat()));
+        if (moduleManager.swingAnimation.smoothReturn.isEnabled()) {
+            progress = (float) Math.sin(progress * Math.PI * 0.5);
+        }
         float sin1 = net.minecraft.util.math.MathHelper.sin(progress * progress * (float) Math.PI);
         float sin2 = net.minecraft.util.math.MathHelper.sin(net.minecraft.util.math.MathHelper.sqrt(progress) * (float) Math.PI);
         float pitchAngle = moduleManager.swingAnimation.angle.asFloat();
@@ -908,7 +925,8 @@ public final class AetherClientMain {
             sc = moduleManager.viewmodel.scale.asFloat();
         }
 
-        matrices.translate((float) side * 0.56F + offX, -0.52F + equipProgress * -0.6F + offY, -0.72F + offZ);
+        float eqProg = moduleManager.swingAnimation.isEnabled() && moduleManager.swingAnimation.noEquipReset.isEnabled() ? 0f : equipProgress;
+        matrices.translate((float) side * 0.56F + offX, -0.52F + eqProg * -0.6F + offY, -0.72F + offZ);
 
         if (sc != 1.0f && sc > 0.01f) {
             matrices.scale(sc, sc, sc);
@@ -923,6 +941,10 @@ public final class AetherClientMain {
         if (roll != 0f) matrices.multiply(net.minecraft.util.math.RotationAxis.POSITIVE_Z.rotationDegrees(roll));
 
         return true;
+    }
+
+    public ModuleManager getModuleManager() {
+        return moduleManager;
     }
 
     public static AetherClientMain getInstance() {

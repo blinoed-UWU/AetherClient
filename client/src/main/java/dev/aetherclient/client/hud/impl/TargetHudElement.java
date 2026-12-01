@@ -1,5 +1,6 @@
 package dev.aetherclient.client.hud.impl;
 
+import dev.aetherclient.client.AetherClientMain;
 import dev.aetherclient.client.hud.HudElement;
 import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.impl.HudModule;
@@ -157,6 +158,14 @@ public final class TargetHudElement extends HudElement {
             absorbAmount = display.getAbsorptionAmount();
 
             String name = display.getName().getString();
+            if (display instanceof PlayerEntity && AetherClientMain.getInstance() != null) {
+                var np = AetherClientMain.getInstance().getModuleManager().nameProtect;
+                if (np.isEnabled() && np.maskInTargetHud.isEnabled()) {
+                    if (display == mc.player || np.maskOthers.isEnabled()) {
+                        name = np.mask(name);
+                    }
+                }
+            }
             if (name.length() > 15) name = name.substring(0, 14) + "...";
             float dist = mc.player != null ? mc.player.distanceTo(display) : 0f;
             cachedName = name;

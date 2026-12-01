@@ -121,6 +121,10 @@ public final class ModuleManager {
     public final dev.aetherclient.client.module.impl.KillEffectModule killEffect = register(new dev.aetherclient.client.module.impl.KillEffectModule());
     public final dev.aetherclient.client.module.impl.ShulkerPreviewModule shulkerPreview = register(new dev.aetherclient.client.module.impl.ShulkerPreviewModule());
     public final dev.aetherclient.client.module.impl.FreeLookModule freeLook = register(new dev.aetherclient.client.module.impl.FreeLookModule());
+    public final dev.aetherclient.client.module.impl.WaypointsModule waypoints = register(new dev.aetherclient.client.module.impl.WaypointsModule());
+    public final dev.aetherclient.client.module.impl.CustomHotbarModule customHotbar = register(new dev.aetherclient.client.module.impl.CustomHotbarModule());
+    public final dev.aetherclient.client.module.impl.HpFocusModule hpFocus = register(new dev.aetherclient.client.module.impl.HpFocusModule());
+    public final dev.aetherclient.client.module.impl.TotemEffectsModule totemEffects = register(new dev.aetherclient.client.module.impl.TotemEffectsModule());
 
     private <M extends Module> M register(M module) {
         modules.add(module);
