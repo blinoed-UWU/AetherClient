@@ -2210,7 +2210,6 @@ public final class ClickGuiController {
         if (m == moduleManager.swingAnimation) return IconType.SPARKLES;
         if (m == moduleManager.chinaHat) return IconType.SPARKLES;
         if (m == moduleManager.pearlPredict) return IconType.TARGET;
-        if (m == moduleManager.tripleSwap) return IconType.COMBAT;
         if (m == moduleManager.autoTool) return IconType.SPARKLES;
         if (m == moduleManager.chestStealer) return IconType.POTION;
         if (m == moduleManager.invArranger) return IconType.SHIELD;

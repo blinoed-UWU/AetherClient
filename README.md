@@ -40,11 +40,6 @@
 ---
 
 ### ⚔️ Advanced Combat & Movement
-- **Triple Radial Fast-Swap (`TripleSwap`)**:
-  - Hold a single hotkey to deploy a sleek 3-way circular selector centered on your screen.
-  - Automatically captures the cursor and safely locks player motion packets during swap.
-  - Supports Totems, Strength Potions, Speed Potions, End Crystals, Golden Apples, Pearls, and Talismans.
-  - Bypasses strict anti-cheat container flags via server-synchronized artificial screen states.
 - **Mace Helper (`MaceHelper`)**:
   - Automatically times critical smashes based on real-time fall distance calculation.
   - Accounts for slow falling, cobweb dampening, and water contact to prevent failed triggers.
@@ -201,7 +196,7 @@ flowchart TD
         subgraph Knot ["KnotClassLoader (Fabric)"]
             MINECRAFT["Minecraft Engine (Blaze3D / Net)"]
             CLIENT["AetherClient Core"]
-            MODULES["Modules (TripleSwap, MaceHelper, ESP...)"]
+            MODULES["Modules (Waypoints, CustomHotbar, ESP...)"]
             NVG["NanoVG Engine + Kawase Blur"]
             GUARD["GlStateGuard (Blaze3D Isolation)"]
         end
