@@ -3,145 +3,109 @@
 <div align="center">
 
 ```
-   _____        __  __                  _____ _ _            _   
-  / ____|      | | |  |                / ____| (_)          | |  
- | (___   ___  | |_| |__   ___ _ __   | |    | |_  ___ _ __ | |_ 
-  \___ \ / _ \ | __| '_ \ / _ \ '__|  | |    | | |/ _ \ '_ \| __|
-  ____) |  __/ | |_| | | |  __/ |     | |____| | |  __/ | | | |_ 
- |_____/ \___|  \__|_| |_|\___|_|      \_____|_|_|\___|_| |_|\__|
+    ___        __  __                  ______ ___            __
+   /   | ___  / /_/ /_  ___  _____    / ____// (_)__  ____  / /_
+  / /| |/ _ \/ __/ __ \/ _ \/ ___/   / /    / / / _ \/ __ \/ __/
+ / ___ /  __/ /_/ / / /  __/ /      / /___ / / /  __/ / / / /_
+/_/  |_\___/\__/_/ /_/\___/_/       \____//_/_/\___/_/ /_/\__/
 ```
 
-**Next-Generation Liquid Glass Minecraft 1.21.11 Fabric Client & Native Desktop Launcher**
+**Minimalist Liquid Glass Minecraft 1.21.11 Fabric Client & Native Desktop Launcher**
 
-[![GitHub Release](https://img.shields.io/github/v/release/blinoed-UWU/AetherClient?include_prereleases&style=for-the-badge&logo=github&color=7c4dff)](https://github.com/blinoed-UWU/AetherClient/releases)
+[![GitHub Release](https://img.shields.io/github/v/release/blinoed-UWU/AetherClient?style=for-the-badge&logo=github&color=7c4dff)](https://github.com/blinoed-UWU/AetherClient/releases/latest)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.21.11-brightgreen?style=for-the-badge&logo=minecraft)](https://fabricmc.net/)
 [![Fabric](https://img.shields.io/badge/Modloader-Fabric-orange?style=for-the-badge&logo=fabric)](https://fabricmc.net/)
 [![Java](https://img.shields.io/badge/Java-21%2B-blue?style=for-the-badge&logo=openjdk)](https://openjdk.org/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1-purple?style=for-the-badge&logo=kotlin)](https://kotlinlang.org/)
-[![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=for-the-badge&logo=linux)](https://github.com/blinoed-UWU/AetherClient/releases)
+[![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=for-the-badge&logo=linux)](https://github.com/blinoed-UWU/AetherClient/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-success?style=for-the-badge)](LICENSE)
 
-*Engineered with NanoVG hardware acceleration, Dual Kawase Blur shaders, dynamic HotSpot JVM agent injection, and zero-flag stealth combat mechanics.*
+*Hardware-accelerated NanoVG rendering, Dual Kawase Blur shaders, 69 modules across 6 categories, 19 HUD widgets with live Minecraft textures/skins, and a Mixin-safe selective JVM bytecode agent.*
 
-[Features](#-key-features) • [Installation](#-installation) • [Build from Source](#-building-from-source) • [Architecture](#-architecture) • [Configuration](#-configuration--controls) • [Releases](https://github.com/blinoed-UWU/AetherClient/releases)
+[Features](#-key-features) • [Installation](#-installation) • [Build from Source](#-building-from-source) • [Architecture](#-architecture) • [Configuration](#-configuration--controls) • [Releases](https://github.com/blinoed-UWU/AetherClient/releases/latest)
 
 ---
 
 </div>
 
-## 🌟 Key Features
+## ✨ Key Features
 
-### 💎 Liquid Glass User Interface
-- **NanoVG Hardware Vector Engine**: Crystal-clear anti-aliased rendering at native display refresh rates without font texture tearing.
-- **Dual Kawase Multi-Pass Blur**: GPU-accelerated background blur isolating menus and widgets from 3D world geometry.
-- **Responsive Theme Engine**: Fluid color gradients, customizable accent hues, dynamic rounded corner geometry, and fully scalable HUD elements.
-- **Interactive Drag & Snap HUD**: Pixel-perfect HUD repositioning with automatic grid magnetic snapping.
-- **Next-Gen HUD Suite**:
-  - **Dynamic Island (`DynamicIslandHud`)**: Compact pill-shaped live status indicator for active server, FPS, and session state.
-  - **Custom Hotbar (`CustomHotbarModule`)**: Frosted glass hotbar replacement with smooth active-slot glide animation.
-  - **Session Stats (`SessionStatsHud`)**, **Combo Counter (`ComboCounterHud`)**, **Cooldowns (`CooldownsHud`)**, and **Hotkeys (`HotkeysHud`)**.
-
----
-
-### ⚔️ Advanced Combat & Movement
-- **Mace Helper (`MaceHelper`)**:
-  - Automatically times critical smashes based on real-time fall distance calculation.
-  - Accounts for slow falling, cobweb dampening, and water contact to prevent failed triggers.
-  - Auto-swaps to Wind Charge post-smash for instant elevation boost.
-- **Fast Swap (`FastSwap`)**:
-  - Dual-mode offhand priority swap between Totem of Undying and combat Spheres/Talismans.
-  - Automatic hotbar fallback and inventory slot return tracking.
-- **Silent Click Pearl (`ClickPearl`)**:
-  - Seamlessly pulls Ender Pearls from inventory, aims, throws, and returns the previous weapon to hand without opening visible screens.
-- **Auto Tool (`AutoTool`)**:
-  - Intelligent weapon and tool selection based on target block hardness and efficiency enchantments.
-  - Preserves tool durability ($\le 5$) to prevent accidental item breakage.
+### 💎 Minimalist Liquid Glass ClickGUI & HUD Editor (`680×440`)
+- **NanoVG Hardware Vector Engine + Dual Kawase Blur**: Crisp anti-aliased typography (`Inter` / `Noto`), smooth animations, and GPU-accelerated background blur isolated from Blaze3D via `GlStateGuard`.
+- **Redesigned `680×440` ClickGUI**: 6 clean tabs (`VISUAL`, `WORLD`, `PLAYER`, `HUD`, `UTILITY`, `CLIENT`), instant search bar, keybind capture, and an inline **HSB + Alpha + HEX** color picker.
+- **Interactive HUD Editor**: Drag-and-drop positioning with magnetic grid snapping, widget drawer, and mouse scroll wheel scaling.
+- **19 Redesigned HUD Widgets** with real Minecraft item textures & player skin avatars (`McTextureBridge`):
+  - `TargetHud`, `ArmorHud`, `ArmorHudPro`, `InventoryHud`, `CooldownsHud`, `PotionsHud`
+  - `DynamicIslandHud`, `WatermarkHud`, `ArrayListHud`, `RadarHud`, `CompassHud`, `FpsPingGraphHud`
+  - `KeystrokesHud`, `SpeedometerHud`, `SessionStatsHud`, `ComboCounterHud`, `HotkeysHud`, `CoordsHud`, `StatsHud`
 
 ---
 
-### 🔮 Visual Aesthetics & ESP
-- **China Hat (`ChinaHat`)**:
-  - Fully customizable 3D cone rendering above the player's head.
-  - Configurable layer count (1–5), cone segments (16–64), radius, height, tip color gradient, and outer glow.
-- **Pearl Predict (`PearlPredict`)**:
-  - High-precision ballistic trajectory simulation accounting for gravity and drag coefficients.
-  - Dynamic gradient flight arc, 3D target bounding box, and impact ground ring.
-- **2D / 3D ESP & Tracers**:
-  - Bounding box ESP with friend/enemy color awareness (`.friend add <name>`).
-  - Real-time health bar visualization, equipped armor icons, and main-hand item name rendering.
-- **Viewmodel Customizer (`Viewmodel`)**:
-  - Independent main-hand and off-hand 3D positional transforms (X, Y, Z, Scale).
-  - True hand mirroring: moving the slider symmetrically displaces both hands outwards.
-- **Custom Swing Animations (`SwingAnimation`)**:
-  - Multiple animation presets (Smooth, Block, Punch, Flap, Slash).
-  - Disable equip resets on slot switch and attack-only swing suppression.
-- **NoRender Overrides**:
-  - Suppress screen-obstructing effects: Totem pop animation, Pumpkin overlay, blindness/fog, and explosion flashes.
-- **3D Waypoints (`WaypointsModule`)**:
-  - Distance-scaled 3D world markers and off-screen edge indicators for saved coordinates.
-- **Visual FX & Focus**:
-  - **HP Focus (`HpFocusModule`)**: Dynamic low-health vignette and edge pulse.
-  - **Totem Effects (`TotemEffectsModule`)**: Customizable visual feedback on totem activation.
-  - **World Particles (`WorldParticles`)** & **Kill Effect (`KillEffect`)**: Configurable atmospheric and combat particle effects.
+### 🔮 Visuals, World & Atmosphere (69 Modules across 6 Categories)
+- **World & Camera**:
+  - **Waypoints (`WaypointsModule`)**: Distance-scaled 3D world markers and off-screen edge arrows.
+  - **Custom Sky (`CustomSky`)**, **Ambience (`Ambience`)**, **Time Changer (`TimeChanger`)**, **Weather (`Weather`)**, **Fullbright (`Fullbright`)**.
+  - **Freecam (`Freecam`)**, **FreeLook (`FreeLook`)**, **Zoom (`Zoom`)**, **Dynamic FOV (`DynamicFov`)**, **Aspect Ratio (`AspectRatio`)**, **Motion Blur (`MotionBlur`)**, **Color Filter (`ColorFilter`)**.
+- **Combat Visuals & Awareness**:
+  - **2D / 3D ESP, Tracers, Hitboxes, Arrows, Item Radius**: Friend/enemy color coding (`.friend add <name>`), health bars, armor icons, and held item labels.
+  - **TNT Timer (`TNTTimer`)**: Live fuse countdown above primed TNT.
+  - **Pearl Predict (`PearlPredict`)**: Ballistic trajectory arc with 3D landing box and ground ring.
+  - **China Hat (`ChinaHat`)**, **Jump Circles (`JumpCircles`)**, **Breadcrumbs (`Breadcrumbs`)**, **Trails (`Trails`)**, **Hit Particles (`HitParticles`)**, **Hit Color (`HitColor`)**, **Hit Sound (`HitSound`)**, **Kill Effect (`KillEffect`)**, **World Particles (`WorldParticles`)**.
+  - **Viewmodel (`Viewmodel`)**, **Swing Animation (`SwingAnimation`)**, **Item Physics (`ItemPhysics`)**, **Custom Hotbar (`CustomHotbar`)**, **Crosshair (`Crosshair`)**, **HP Focus (`HpFocus`)**, **Damage Vignette (`DamageVignette`)**, **Totem Effects (`TotemEffects`)**, **Saturation Overlay (`SaturationOverlay`)**, **NoRender (`NoRender`)**.
+- **Player & PvP Assistance**:
+  - **Mace Helper (`MaceHelper`)**: Fall-distance critical smash timing with cobweb/water/slow-falling checks and optional post-smash Wind Charge swap.
+  - **Fast Swap (`FastSwap`)**: Dual-mode offhand priority swap between Totem of Undying and spheres/talismans with hotbar fallback.
+  - **Click Pearl (`ClickPearl`)**: Quick ender-pearl throw with automatic slot restoration.
+  - **Auto Tool (`AutoTool`)**: Block-hardness tool selection with durability protection (≤ 5).
 
 ---
 
 ### 📦 Utility & QoL
-- **Inventory Arranger (`InventoryArranger`)**:
-  - Instant one-click sorting into competitive layouts (Crystal PvP, Sword PvP, Totem Stack).
-  - Auto-armor equipping and configurable trash cleaner.
-- **Item Scroller (`ItemScroller`)**:
-  - Mass-transfer items between containers via Shift+Ctrl and smooth mouse wheel drag.
-- **Auto TP Accept (`AutoTpAccept`)**:
-  - Automatically processes teleport requests from recognized friends while ignoring strangers.
-- **Streamer Name Protect (`NameProtect`)**:
-  - Masks player usernames locally in chat, tab lists, and nametags for privacy during streams.
-- **Discord Rich Presence**:
-  - Displays server IP, player ign, elapsed playtime, and client version without locking the JVM thread.
+- **Shulker Preview (`ShulkerPreview`)**: Clean container tooltip rendering real item icons and stack counts.
+- **Chat Enhancements (`ChatEnhancements`)**: Timestamps, anti-spam duplicate stacking, and click-to-copy.
+- **Screenshot Pro (`ScreenshotPro`)**: Instant clipboard copy & screenshot workflow enhancements.
+- **Inventory Arranger (`InventoryArranger`)**, **Chest Stealer (`ChestStealer`)**, **Item Scroller (`ItemScroller`)**, **Auto TP Accept (`AutoTpAccept`)**, **Name Protect (`NameProtect`)**, **Discord Rich Presence**.
 
 ---
 
-### 🚀 Desktop Native Launcher
-- **Zero-Setup Dynamic Injection**:
-  - Automatically discovers running Minecraft instances via JVM HotSpot Attach API.
-  - Injects `aether-agent.jar` at runtime without restarting Minecraft.
-- **Launcher Instance Integration**:
-  - Native detection and one-click configuration of **PrismLauncher**, **FreesmLauncher**, **Modrinth App**, and **Official Minecraft**.
-  - Automatically edits `instance.cfg` with correct `-javaagent:` parameters.
-- **Stealth Trace Cleaner & Self-Destruction**:
-  - Deep cleaning mode: shreds launcher logs, JVM temporary files, cache entries, and config directories.
-  - Optional self-destruct function removing binaries and temporary files off disk.
-- **One-Click Config Reset**:
-  - Direct UI action to safely wipe or restore default settings in case of corrupted configurations.
-- **Built-in OTA Auto-Updater**:
-  - Queries GitHub Releases directly and delivers automated zero-downtime updates.
+### 🚀 Minimalist Desktop Launcher (`AetherLauncher v1.2.0`, `760×500`)
+- **Clean 2-Column Desktop UI**: Play/Inject, Profiles & Friends Manager, Live System Diagnostics, and Settings with Material 3 Dynamic Palette Styles (Dark & Light themes).
+- **Zero-Setup Dynamic JVM Injection**:
+  - Bundles `jdk.attach` (`libattach.so`) directly inside the portable Linux `AppImage` runtime, plus `ProcessHandle.allProcesses()` discovery fallback.
+  - Supports **PrismLauncher**, **FreesmLauncher**, **Modrinth App**, and **Official Minecraft** (`instance.cfg` `-javaagent:` patching).
+- **Mixin-Safe Selective Bytecode Agent (`AetherAgentLoader` + `AetherClassTransformer`)**:
+  - Hooks 22 Minecraft 1.21.11 intermediary classes while copying all untouched Mixin methods byte-for-byte with their original `StackMapTable` frames (tested against 48+ mod packs including Sodium, Flashback, ImmediatelyFast, Zoomify, ShulkerBoxTooltip, Xaero's Minimap).
+  - Isolated `URLClassLoader` shim with versioned staging (`aether-agent-<sha8>.jar`) and per-class resilient retransformation.
+  - In-game **UnHook** cleanly reverts bytecode and frees client classloaders without restarting Minecraft.
+- **Built-in OTA Auto-Updater**: Checks GitHub Releases directly with SemVer comparison and atomic JAR updates.
 
 ---
 
 ## 📥 Installation
 
-Choose the distribution suited for your operating system:
+Choose the distribution for your platform from the [latest release](https://github.com/blinoed-UWU/AetherClient/releases/latest):
 
 | Platform | Format | Description | Direct Download |
 | :--- | :---: | :--- | :---: |
-| **Linux** | `.AppImage` | Portable self-contained binary with bundled JRE | [AetherLauncher.AppImage](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.AppImage) |
-| **Windows** | `.exe` | Native x64 launcher executable with embedded agent extraction | [AetherLauncher.exe](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.exe) |
-- **Cross-Platform** | `.jar` | Universal executable JAR (requires Java 21+) | [AetherLauncher.jar](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.jar) |
-| **Bundle Archive** | `.zip` | All-in-one archive (`AppImage`, `Launcher JAR`, `Agent JAR`) | [AetherLauncher.zip](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.zip) |
-| **Fabric Agent** | `.jar` | Standalone Java agent for custom JVM argument injection | [aether-agent.jar](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/aether-agent.jar) |
+| **Linux** | `.AppImage` | Portable self-contained binary with bundled JRE + `jdk.attach` | [AetherLauncher.AppImage](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.AppImage) |
+| **Windows** | `.exe` | Native x64 launcher executable with embedded JAR & agent | [AetherLauncher.exe](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.exe) |
+| **Cross-Platform** | `.jar` | Universal executable Uber JAR (requires Java 21+) | [AetherLauncher.jar](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.jar) |
+| **Bundle Archive** | `.zip` | All-in-one archive (`AppImage`, `EXE`, `Launcher JAR`, `Agent JAR`) | [AetherLauncher.zip](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.zip) |
+| **Fabric Agent** | `.jar` | Standalone Java agent for `-javaagent:` or dynamic attach | [aether-agent.jar](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/aether-agent.jar) |
+| **Checksums** | `.txt` | SHA-256 checksums for all release artifacts | [SHA256SUMS.txt](https://github.com/blinoed-UWU/AetherClient/releases/latest/download/SHA256SUMS.txt) |
 
 ### Option A: Native Launcher (Recommended)
 1. Download **`AetherLauncher.AppImage`** (Linux) or **`AetherLauncher.exe`** (Windows).
-2. On Linux, mark executable:
+2. On Linux, mark executable and run:
    ```bash
    chmod +x AetherLauncher.AppImage
    ./AetherLauncher.AppImage
    ```
-3. Launch Minecraft 1.21.11 Fabric.
-4. Click **Inject** (`Инжект`) on the dashboard or launch directly via your configured Prism/Freesm profile!
+3. Launch **Minecraft 1.21.11 Fabric**.
+4. Click **Инжектить Aether** (`Inject Aether`) on the Play screen or launch directly via a configured Prism/Freesm instance.
 
-### Option B: Manual JVM Parameter (`-javaagent`)
-Add the following parameter to your launcher's JVM arguments:
+### Option B: Manual JVM Argument (`-javaagent`)
+Add the following argument to your launcher's JVM flags:
 ```bash
 -javaagent:"/path/to/aether-agent.jar"
 ```
@@ -151,39 +115,31 @@ Add the following parameter to your launcher's JVM arguments:
 ## 🛠️ Building from Source
 
 ### Prerequisites
-- **JDK 21** or newer (Eclipse Temurin or OpenJDK recommended)
+- **JDK 21** or newer (OpenJDK / Eclipse Temurin)
 - **Git**
-- **MinGW-w64** (Optional, for building the Windows `.exe` native launcher stub on Linux)
 
 ### Build Commands
-Clone the repository:
 ```bash
 git clone https://github.com/blinoed-UWU/AetherClient.git
 cd AetherClient
+
+# 1. Build bridge, compile & test client, verify bytecode hooks & assemble agent
+./gradlew :bridge:build :client:checkstyleMain :client:test :client:remapJar :agent:test :agent:assemble
+
+# 2. Test & package Desktop Launcher (distributable + Uber JAR)
+./gradlew :launcher:desktopTest :launcher:createDistributable :launcher:packageUberJarForCurrentOS
+
+# 3. Package portable Linux AppImage (after syncing appdir/bin and appdir/lib)
+bash launcher/dist/package_appimage.sh
 ```
 
-Compile and package all sub-projects:
-```bash
-# 1. Build the shared reflection bridge
-./gradlew :bridge:build
-
-# 2. Compile Fabric client and remap Yarn mappings
-./gradlew :client:compileJava :client:remapJar
-
-# 3. Assemble stealth Java Agent
-./gradlew :agent:assemble
-
-# 4. Package Desktop Launcher UberJar & AppImage
-./gradlew :launcher:packageUberJarForCurrentOS
-./gradlew :launcher:packageAppImage
-```
-
-Compiled deliverables will be located in:
+Compiled outputs:
 - `agent/build/libs/aether-agent.jar`
 - `client/build/libs/aether-client-1.0.0.jar`
 - `launcher/dist/AetherLauncher.AppImage`
 - `launcher/dist/AetherLauncher.jar`
 - `launcher/dist/AetherLauncher.exe`
+- `launcher/dist/AetherLauncher.zip`
 
 ---
 
@@ -191,36 +147,37 @@ Compiled deliverables will be located in:
 
 ```mermaid
 flowchart TD
-    subgraph Launcher ["AetherLauncher (Compose Desktop / Kotlin)"]
-        UI["Material 3 Liquid Glass UI"]
-        RADAR["Process Radar (HotSpot / VirtualMachine)"]
+    subgraph Launcher ["AetherLauncher v1.2.0 (Compose Desktop / Kotlin)"]
+        UI["Minimalist 760x500 Material 3 UI"]
+        RADAR["Process Radar (HotSpot Attach + ProcessHandle)"]
         IM["InstanceManager (Prism / Freesm / Modrinth)"]
-        UPDATER["UpdateManager (GitHub OTA)"]
-        CLEANER["TraceCleaner (Stealth Wipe / Self-Destruct)"]
+        UPDATER["UpdateManager (GitHub Releases OTA)"]
     end
 
-    subgraph TargetJVM ["Minecraft 1.21.11 JVM Process"]
+    subgraph TargetJVM ["Minecraft 1.21.11 Fabric JVM"]
         ATTACH["HotSpot Attach Listener"]
-        AGENT["AetherAgent (Bytecode Instrumenter)"]
-        TRANSFORMER["AetherClassTransformer (ASM Core)"]
-        
-        subgraph Knot ["KnotClassLoader (Fabric)"]
-            MINECRAFT["Minecraft Engine (Blaze3D / Net)"]
-            CLIENT["AetherClient Core"]
-            MODULES["Modules (Waypoints, CustomHotbar, ESP...)"]
-            NVG["NanoVG Engine + Kawase Blur"]
+        LOADER["AetherAgentLoader (Isolated URLClassLoader)"]
+        AGENT["AetherAgentMain (Per-Class Retransform)"]
+        TRANSFORMER["AetherClassTransformer (Selective Method ASM)"]
+
+        subgraph Knot ["KnotClassLoader (Fabric + Mods)"]
+            MINECRAFT["Minecraft 1.21.11 (22 Hooked Classes)"]
+            BRIDGE["AetherBridge (Bootstrap ClassLoader)"]
+            CLIENT["AetherClient Core (69 Modules / 19 HUDs)"]
+            NVG["NanoVG + Dual Kawase Blur + McTextureBridge"]
             GUARD["GlStateGuard (Blaze3D Isolation)"]
         end
     end
 
     UI --> RADAR
     RADAR -->|Dynamic Attach| ATTACH
-    ATTACH --> AGENT
-    IM -->|instance.cfg -javaagent| AGENT
+    ATTACH --> LOADER
+    IM -->|instance.cfg -javaagent| LOADER
+    LOADER --> AGENT
     AGENT --> TRANSFORMER
-    TRANSFORMER -->|Hook swapBuffers / onKey| MINECRAFT
-    MINECRAFT --> CLIENT
-    CLIENT --> MODULES
+    TRANSFORMER -->|Mixin-Safe Hooks| MINECRAFT
+    MINECRAFT <--> BRIDGE
+    BRIDGE <--> CLIENT
     CLIENT --> GUARD
     GUARD --> NVG
 ```
@@ -229,21 +186,18 @@ flowchart TD
 
 ## 🎮 Configuration & Controls
 
-- **`Right Shift`**: Open / Close the Liquid Glass ClickGUI.
+- **`Right Shift`**: Open / Close the ClickGUI & HUD Editor.
+- **`Middle Click` (СКМ)**: Quick-toggle player as Friend.
 - **In-Game Chat Commands**:
-  - `.friend add <username>`: Add player to whitelist (bypasses ESP alert, enables AutoTpAccept).
-  - `.friend remove <username>`: Remove player from whitelist.
-  - `.friend list`: Display current friends list.
+  - `.help` — Show all available client commands.
+  - `.toggle <module>` — Toggle any module from chat.
+  - `.bind <module> <key>` — Bind or clear a module hotkey.
+  - `.config <save|load|list|delete> [name]` — Manage configuration profiles.
+  - `.wp <add|remove|list> ...` — Manage 3D waypoints.
+  - `.friend <add|remove|list> [username]` — Manage friends whitelist.
 - **Config Storage**:
   - Linux: `~/.local/share/AetherClient/configs/`
   - Windows: `%APPDATA%\AetherClient\configs\`
-
----
-
-## 📜 Multi-AI Audit & Continuous Improvement
-
-AetherClient features an automated evaluation protocol for AI-assisted development. To run a secondary neural network audit on a staging branch, consult:
-- **[`PROMPT_AUDIT_MASTER.md`](PROMPT_AUDIT_MASTER.md)**: Master evaluation directive for zero-regression audits, Yarn 1.21.11 validation, and performance profiling.
 
 ---
 
@@ -251,4 +205,4 @@ AetherClient features an automated evaluation protocol for AI-assisted developme
 
 AetherClient is distributed under the **GNU General Public License v3.0**. See [`LICENSE`](LICENSE) for details.
 
-*Disclaimer: AetherClient is an educational modding framework designed for research into JVM bytecode manipulation, advanced OpenGL shaders, and modern desktop UI engineering. Use responsibly on servers where client modifications are explicitly permitted.*
+*Disclaimer: AetherClient is an educational modding project exploring JVM bytecode instrumentation, OpenGL/NanoVG rendering, and cross-platform Compose Desktop engineering. Use responsibly on servers where client modifications are permitted.*

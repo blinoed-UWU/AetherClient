@@ -40,7 +40,7 @@ public final class ChestStealerModule extends Module {
     private long currentRequiredDelay = 35L;
 
     public ChestStealerModule() {
-        super("chest_stealer", "Быстрый лут (Стиллер)", "Автоматически забирает все ценные предметы из сундуков и шалкеров с безопасной задержкой", Category.COMBAT);
+        super("chest_stealer", "Быстрый лут (Стиллер)", "Автоматически забирает все ценные предметы из сундуков и шалкеров с безопасной задержкой", Category.UTILITY);
         setEn("Chest Stealer", "Fast automated looting of chests, barrels and shulker boxes with humanized delays");
         setEnabled(false);
     }

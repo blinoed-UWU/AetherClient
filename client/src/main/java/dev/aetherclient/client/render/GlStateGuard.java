@@ -8,6 +8,8 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL33;
 import org.lwjgl.system.MemoryStack;
 
@@ -15,9 +17,10 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 
 /**
- * Saves and restores OpenGL state around custom Kawase Blur and NanoVG rendering
- * so Minecraft 1.21.11's Blaze3D state cache (including GL33 Sampler Objects and
- * pixel unpack parameters) remains isolated and consistent.
+ * Saves and restores OpenGL 3.3 Core state around Kawase Blur and NanoVG rendering
+ * so Minecraft 1.21.11's Blaze3D state cache (including UBO slot 0, GL33 Sampler Objects,
+ * stencil funcs/ops, blend equations, front-face winding, and pixel unpack parameters)
+ * remains 100% isolated and consistent.
  */
 public final class GlStateGuard {
     private static final int TRACKED_UNITS = 4;
@@ -29,6 +32,11 @@ public final class GlStateGuard {
     private int arrayBuffer;
     private int elementBuffer;
     private int pixelUnpackBuffer;
+    private int uniformBufferBinding;
+    private int uboSlot0Buffer;
+    private long uboSlot0Start;
+    private long uboSlot0Size;
+
     private int activeTexture;
     private int activeTexture2D;
     private final int[] unitTextures = new int[TRACKED_UNITS];
@@ -45,14 +53,23 @@ public final class GlStateGuard {
     private int blendDstRgb;
     private int blendSrcAlpha;
     private int blendDstAlpha;
+    private int blendEqRgb;
+    private int blendEqAlpha;
 
     private boolean depthTest;
     private boolean cullFace;
+    private int frontFace;
     private boolean scissorTest;
     private boolean stencilTest;
     private final int[] scissorBox = new int[4];
     private boolean depthMask;
     private int stencilMask;
+    private int stencilFunc;
+    private int stencilRef;
+    private int stencilValueMask;
+    private int stencilFail;
+    private int stencilPassDepthFail;
+    private int stencilPassDepthPass;
     private final int[] polygonMode = new int[2];
     private final boolean[] colorMask = new boolean[4];
 
@@ -62,8 +79,14 @@ public final class GlStateGuard {
         program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         vao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         arrayBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
-        elementBuffer = GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING);
+        elementBuffer = vao != 0 ? GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING) : 0;
         pixelUnpackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
+
+        // Save GL_UNIFORM_BUFFER and indexed slot 0 (NanoVGGL3 binds its frag UBO to slot 0)
+        uniformBufferBinding = GL11.glGetInteger(GL31.GL_UNIFORM_BUFFER_BINDING);
+        uboSlot0Buffer = GL30.glGetIntegeri(GL31.GL_UNIFORM_BUFFER_BINDING, 0);
+        uboSlot0Start = GL32.glGetInteger64i(GL31.GL_UNIFORM_BUFFER_START, 0);
+        uboSlot0Size = GL32.glGetInteger64i(GL31.GL_UNIFORM_BUFFER_SIZE, 0);
 
         activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         activeTexture2D = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
@@ -113,13 +136,26 @@ public final class GlStateGuard {
         blendDstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
         blendSrcAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
         blendDstAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+        blendEqRgb = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB);
+        blendEqAlpha = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_ALPHA);
 
         depthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
         depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
         cullFace = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        frontFace = GL11.glGetInteger(GL11.GL_FRONT_FACE);
         scissorTest = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
         stencilTest = GL11.glIsEnabled(GL11.GL_STENCIL_TEST);
         stencilMask = GL11.glGetInteger(GL11.GL_STENCIL_WRITEMASK);
+        stencilFunc = GL11.glGetInteger(GL11.GL_STENCIL_FUNC);
+        stencilRef = GL11.glGetInteger(GL11.GL_STENCIL_REF);
+        stencilValueMask = GL11.glGetInteger(GL11.GL_STENCIL_VALUE_MASK);
+        stencilFail = GL11.glGetInteger(GL11.GL_STENCIL_FAIL);
+        stencilPassDepthFail = GL11.glGetInteger(GL11.GL_STENCIL_PASS_DEPTH_FAIL);
+        stencilPassDepthPass = GL11.glGetInteger(GL11.GL_STENCIL_PASS_DEPTH_PASS);
+    }
+
+    public int getSavedDrawFbo() {
+        return drawFbo;
     }
 
     /**
@@ -138,6 +174,7 @@ public final class GlStateGuard {
         GL11.glPixelStorei(GL12.GL_UNPACK_ALIGNMENT, 4);
         GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
         GL11.glColorMask(true, true, true, true);
+        GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_FUNC_ADD);
     }
 
     public void restore() {
@@ -146,8 +183,17 @@ public final class GlStateGuard {
         GL20.glUseProgram(program);
         GL30.glBindVertexArray(vao);
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, arrayBuffer);
-        GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, elementBuffer);
+        if (vao != 0) {
+            GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, elementBuffer);
+        }
         GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, pixelUnpackBuffer);
+
+        if (uboSlot0Buffer != 0 && uboSlot0Size > 0L) {
+            GL30.glBindBufferRange(GL31.GL_UNIFORM_BUFFER, 0, uboSlot0Buffer, uboSlot0Start, uboSlot0Size);
+        } else {
+            GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, uboSlot0Buffer);
+        }
+        GL15.glBindBuffer(GL31.GL_UNIFORM_BUFFER, uniformBufferBinding);
 
         GL11.glPixelStorei(GL12.GL_UNPACK_ROW_LENGTH, unpackRowLength);
         GL11.glPixelStorei(GL12.GL_UNPACK_SKIP_ROWS, unpackSkipRows);
@@ -172,13 +218,25 @@ public final class GlStateGuard {
 
         if (blend) GL11.glEnable(GL11.GL_BLEND); else GL11.glDisable(GL11.GL_BLEND);
         GL14.glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
+        if (blendEqRgb != 0 && blendEqAlpha != 0) {
+            GL20.glBlendEquationSeparate(blendEqRgb, blendEqAlpha);
+        }
 
         if (depthTest) GL11.glEnable(GL11.GL_DEPTH_TEST); else GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glDepthMask(depthMask);
         if (cullFace) GL11.glEnable(GL11.GL_CULL_FACE); else GL11.glDisable(GL11.GL_CULL_FACE);
+        if (frontFace != 0) {
+            GL11.glFrontFace(frontFace);
+        }
         if (scissorTest) GL11.glEnable(GL11.GL_SCISSOR_TEST); else GL11.glDisable(GL11.GL_SCISSOR_TEST);
         GL11.glScissor(scissorBox[0], scissorBox[1], scissorBox[2], scissorBox[3]);
         if (stencilTest) GL11.glEnable(GL11.GL_STENCIL_TEST); else GL11.glDisable(GL11.GL_STENCIL_TEST);
         GL11.glStencilMask(stencilMask);
+        if (stencilFunc != 0) {
+            GL11.glStencilFunc(stencilFunc, stencilRef, stencilValueMask);
+        }
+        if (stencilFail != 0 && stencilPassDepthFail != 0 && stencilPassDepthPass != 0) {
+            GL11.glStencilOp(stencilFail, stencilPassDepthFail, stencilPassDepthPass);
+        }
     }
 }

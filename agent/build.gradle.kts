@@ -56,6 +56,7 @@ dependencies {
     testImplementation("org.ow2.asm:asm-commons:9.7.1")
     testImplementation("org.ow2.asm:asm-tree:9.7.1")
     testImplementation("org.ow2.asm:asm-util:9.7.1")
+    testImplementation("org.ow2.asm:asm-analysis:9.7.1")
     testImplementation(project(":bridge"))
 }
 
@@ -104,8 +105,8 @@ tasks.named<Jar>("jar") {
 
     manifest {
         attributes(
-            "Agent-Class" to "dev.aetherclient.agent.AetherAgentMain",
-            "Premain-Class" to "dev.aetherclient.agent.AetherAgentMain",
+            "Agent-Class" to "dev.aetherclient.agent.AetherAgentLoader",
+            "Premain-Class" to "dev.aetherclient.agent.AetherAgentLoader",
             "Can-Redefine-Classes" to "true",
             "Can-Retransform-Classes" to "true"
         )

@@ -26,7 +26,7 @@ public final class KillEffectModule extends Module {
     public final BooleanSetting glow = addSetting(new BooleanSetting("glow", "Неоновый ореол", true).withEn("Glow Halo"));
 
     public KillEffectModule() {
-        super("kill_effect", "Эффект убийства", "Зрелищный визуальный спецэффект и звук при ликвидации цели", Category.VISUAL);
+        super("kill_effect", "Эффект убийства", "Зрелищный визуальный спецэффект и звук при ликвидации цели", Category.PLAYER);
         setEn("Kill Effect", "Spectacular visual kill effect (lightning, shockwave, wings) and sound on kill");
     }
 }

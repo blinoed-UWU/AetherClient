@@ -51,6 +51,7 @@ fi
 
 if [ "$NEED_EXTRACT" -eq 1 ]; then
     echo "Initializing $APP_NAME..."
+    rm -rf "$INSTALL_DIR"
     mkdir -p "$INSTALL_DIR"
     PAYLOAD_LINE=$(awk '/^__PAYLOAD_BELOW__/ {print NR + 1; exit 0; }' "$0")
     tail -n +"$PAYLOAD_LINE" "$0" | tar -xz -C "$INSTALL_DIR"

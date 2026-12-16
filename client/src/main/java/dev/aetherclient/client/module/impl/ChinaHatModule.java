@@ -30,7 +30,7 @@ public final class ChinaHatModule extends Module {
     public final BooleanSetting firstPerson = addSetting(new BooleanSetting("first_person", "Вид от 1-го лица", false).withEn("First Person"));
 
     public ChinaHatModule() {
-        super("china_hat", "Китайская шляпа", "3D коническая шляпка над головой с градиентом, покачиванием, слоями и неоном", Category.VISUAL);
+        super("china_hat", "Китайская шляпа", "3D коническая шляпка над головой с градиентом, покачиванием, слоями и неоном", Category.PLAYER);
         setEn("China Hat", "3D conical hat above head with gradient, walking bobbing, multiple layers and glow");
     }
 }

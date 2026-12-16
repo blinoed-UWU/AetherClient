@@ -11,7 +11,7 @@ public final class EspModule extends Module {
     public final BooleanSetting players = addSetting(new BooleanSetting("players", "Игроки", true).withEn("Players"));
     public final BooleanSetting hostiles = addSetting(new BooleanSetting("hostiles", "Враждебные", true).withEn("Hostiles"));
     public final BooleanSetting passives = addSetting(new BooleanSetting("passives", "Мирные", false).withEn("Passives"));
-    public final BooleanSetting items = addSetting(new BooleanSetting("items", "Предметы", true).withEn("Items"));
+    public final BooleanSetting items = addSetting(new BooleanSetting("items", "Предметы", false).withEn("Items"));
     public final BooleanSetting healthBar = addSetting(new BooleanSetting("health_bar", "Полоса HP", true).withEn("Health Bar"));
     public final BooleanSetting showHpText = addSetting(new BooleanSetting("hp_text", "Числовой HP", true).withEn("Numeric HP"));
     public final BooleanSetting showArmor = addSetting(new BooleanSetting("armor", "Показывать броню", true).withEn("Show Armor"));

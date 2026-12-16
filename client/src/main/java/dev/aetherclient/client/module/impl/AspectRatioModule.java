@@ -17,7 +17,7 @@ public final class AspectRatioModule extends Module {
     public final BooleanSetting frostedBorders = addSetting(new BooleanSetting("frosted_borders", "Матовая окантовка", true).withEn("Frosted Borders"));
 
     public AspectRatioModule() {
-        super("aspect_ratio", "Соотношение сторон", "Кинематографический леттербоксинг и кастомное соотношение сторон экрана", Category.VISUAL);
+        super("aspect_ratio", "Соотношение сторон", "Кинематографический леттербоксинг и кастомное соотношение сторон экрана", Category.WORLD);
         setEn("Aspect Ratio", "Cinematic letterboxing and custom viewport aspect ratios");
     }
 

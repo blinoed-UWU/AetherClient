@@ -24,7 +24,7 @@ public final class ArrowsModule extends Module {
     public final BooleanSetting hostiles = addSetting(new BooleanSetting("hostiles", "Враждебные", false).withEn("Hostiles"));
     public final BooleanSetting passives = addSetting(new BooleanSetting("passives", "Мирные", false).withEn("Passives"));
     public final BooleanSetting throughWalls = addSetting(new BooleanSetting("through_walls", "Сквозь стены", false).withEn("Through Walls"));
-    public final NumberSetting radius = addSetting(new NumberSetting("radius", "Радиус круга", 74.0, 36.0, 180.0, 2.0).withEn("Circle Radius"));
+    public final NumberSetting radius = addSetting(new NumberSetting("radius", "Радиус круга", 124.0, 60.0, 240.0, 2.0).withEn("Circle Radius"));
     public final NumberSetting size = addSetting(new NumberSetting("size", "Размер стрелок", 9.0, 5.0, 20.0, 0.5).withEn("Arrow Size"));
     public final NumberSetting maxDistance = addSetting(new NumberSetting("max_distance", "Макс. дистанция", 96.0, 16.0, 256.0, 8.0).withEn("Max Distance"));
     public final BooleanSetting pulse = addSetting(new BooleanSetting("pulse", "Пульсация при сближении", true).withEn("Pulse on Approach"));

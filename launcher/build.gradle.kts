@@ -57,12 +57,17 @@ compose.resources {
     packageOfResClass = "dev.aetherclient.launcher.resources"
 }
 
+tasks.matching { it.name.contains("ProcessResources", ignoreCase = true) }.configureEach {
+    dependsOn(":agent:copyAgentToLauncherResources")
+}
+
 compose.desktop {
     application {
         mainClass = "dev.aetherclient.launcher.MainKt"
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb, TargetFormat.AppImage)
+            modules("jdk.attach", "java.management", "jdk.unsupported")
             packageName = "AetherLauncher"
             packageVersion = "1.0.0"
             description = "Material Design 3 launcher for AetherClient (Minecraft 1.21.11 Fabric)"

@@ -1,8 +1,10 @@
 package dev.aetherclient.client.hud.impl;
 
+import dev.aetherclient.client.friend.FriendsManager;
 import dev.aetherclient.client.hud.HudElement;
 import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.impl.HudModule;
+import dev.aetherclient.client.module.setting.NumberSetting;
 import dev.aetherclient.client.render.NanoVgEngine;
 import dev.aetherclient.client.render.Render2D;
 import dev.aetherclient.client.theme.AetherPalette;
@@ -10,17 +12,24 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.util.math.Vec3d;
+import org.lwjgl.nanovg.NVGColor;
 import org.lwjgl.nanovg.NanoVG;
+import org.lwjgl.system.MemoryStack;
 
+/**
+ * Clean circular mini-radar with radial clamping, rotating N/E/S/W compass bezel,
+ * player FOV cone, and color-coded friend/player/hostile markers.
+ */
 public final class RadarHud extends HudElement {
     private final HudModule hudModule;
 
     public RadarHud(HudModule hudModule) {
-        super("radar", "Мини-радар", 0.985f, 0.36f);
+        super("radar", "Мини-радар", 0.012f, 0.305f);
         setTitleEn("Mini Radar");
         this.hudModule = hudModule;
-        this.width = 104f;
-        this.height = 104f;
+        this.width = 108f;
+        this.height = 108f;
     }
 
     @Override
@@ -29,9 +38,19 @@ public final class RadarHud extends HudElement {
     }
 
     @Override
+    public void setActive(boolean enabled) {
+        hudModule.radar.setValue(enabled);
+    }
+
+    @Override
+    public NumberSetting getScaleSetting() {
+        return hudModule.scaleRadar;
+    }
+
+    @Override
     public void prepareSize(MinecraftClient mc, NanoVgEngine engine) {
-        this.width = 104f;
-        this.height = 104f;
+        this.width = 108f;
+        this.height = 108f;
         this.elementScale = hudModule.scaleRadar.asFloat();
     }
 
@@ -40,54 +59,91 @@ public final class RadarHud extends HudElement {
             MinecraftClient mc, NanoVgEngine engine, AetherPalette palette,
             float x, float y, float screenW, float screenH, boolean editMode, float dt
     ) {
-        this.width = 104f;
-        this.height = 104f;
+        this.width = 108f;
+        this.height = 108f;
         long vg = engine.handle();
+        float radius = width * 0.5f;
+        float cx = x + radius;
+        float cy = y + radius;
 
-        Render2D.drawLiquidGlassPanel(
-                engine, x, y, width, height, 14f, screenW, screenH, palette,
-                hudModule.glassOpacity.asFloat(), -999f, -999f, 0f
-        );
+        // True circular Liquid Glass dial
+        Render2D.drawHudGlass(engine, x, y, width, height, radius, screenW, screenH, palette, hudModule.glassOpacity.asFloat());
 
-        float cx = x + width * 0.5f;
-        float cy = y + height * 0.5f;
+        float plotR = radius - 11f;
         float range = 48f;
-        float half = width * 0.5f - 8f;
 
-        Render2D.drawLine(vg, x + 8f, cy, x + width - 8f, cy, 0.8f, AetherPalette.withAlpha(palette.outline, 75));
-        Render2D.drawLine(vg, cx, y + 8f, cx, y + height - 8f, 0.8f, AetherPalette.withAlpha(palette.outline, 75));
-        Render2D.drawRing(vg, cx, cy, half * 0.52f, 0.7f, AetherPalette.withAlpha(palette.outline, 55));
+        // Concentric rings & crosshairs
+        int gridCol = AetherPalette.withAlpha(palette.outline, 70);
+        Render2D.drawRing(vg, cx, cy, plotR, 0.75f, gridCol);
+        Render2D.drawRing(vg, cx, cy, plotR * 0.5f, 0.7f, AetherPalette.withAlpha(palette.outline, 48));
+        Render2D.drawLine(vg, cx - plotR, cy, cx + plotR, cy, 0.65f, AetherPalette.withAlpha(palette.outline, 52));
+        Render2D.drawLine(vg, cx, cy - plotR, cx, cy + plotR, 0.65f, AetherPalette.withAlpha(palette.outline, 52));
 
+        // Subtle player FOV cone pointing forward (up)
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            NVGColor coneCol = NanoVgEngine.argbToNvg(AetherPalette.withAlpha(palette.primary, 28), NVGColor.malloc(stack));
+            NanoVG.nvgBeginPath(vg);
+            NanoVG.nvgMoveTo(vg, cx, cy);
+            NanoVG.nvgArc(vg, cx, cy, plotR, (float) (-Math.PI * 0.5 - 0.52), (float) (-Math.PI * 0.5 + 0.52), NanoVG.NVG_CW);
+            NanoVG.nvgClosePath(vg);
+            NanoVG.nvgFillColor(vg, coneCol);
+            NanoVG.nvgFill(vg);
+        }
+
+        float yawDeg = mc.player != null ? mc.player.getYaw() : 0f;
+        double yawRad = Math.toRadians(yawDeg);
+        double cos = Math.cos(yawRad);
+        double sin = Math.sin(yawRad);
+
+        // Rotating perimeter N/E/S/W ticks
+        String[] dirsRu = {"С", "В", "Ю", "З"};
+        String[] dirsEn = {"N", "E", "S", "W"};
+        // In MC yaw: S=0, W=90, N=180, E=270; North vector is (0, -1) in world (dx=0, dz=-1)
+        double[][] worldDirs = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+        float labelR = radius - 5.5f;
+        for (int i = 0; i < 4; i++) {
+            double rx = -(worldDirs[i][0] * cos + worldDirs[i][1] * sin);
+            double ry = -(worldDirs[i][0] * sin - worldDirs[i][1] * cos);
+            float lx = cx + (float) rx * labelR;
+            float ly = cy + (float) ry * labelR;
+            boolean isNorth = (i == 0);
+            Render2D.drawTextBold(vg, I18n.tr(dirsRu[i], dirsEn[i]), lx, ly, 7.0f,
+                    isNorth ? palette.primary : AetherPalette.withAlpha(palette.onSurfaceVariant, 190),
+                    NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+        }
+
+        // Entity dots with radial clamping
         if (mc.player != null && mc.world != null) {
-            double yawRad = Math.toRadians(mc.player.getYaw());
-            double cos = Math.cos(yawRad);
-            double sin = Math.sin(yawRad);
-
-            Render2D.pushScissor(vg, x + 4f, y + 4f, width - 8f, height - 8f);
+            float tickDelta = mc.getRenderTickCounter() != null ? mc.getRenderTickCounter().getTickProgress(true) : 1f;
+            Vec3d selfPos = mc.player.getLerpedPos(tickDelta);
             for (Entity e : mc.world.getEntities()) {
-                if (e == mc.player) continue;
+                if (e == mc.player || !e.isAlive()) continue;
                 boolean isPlayer = e instanceof PlayerEntity;
                 boolean isHostile = e instanceof HostileEntity;
                 if (!isPlayer && !isHostile) continue;
 
-                double dx = e.getX() - mc.player.getX();
-                double dz = e.getZ() - mc.player.getZ();
+                Vec3d ep = e.getLerpedPos(tickDelta);
+                double dx = ep.x - selfPos.x;
+                double dz = ep.z - selfPos.z;
                 double rx = -(dx * cos + dz * sin);
                 double ry = -(dx * sin - dz * cos);
 
-                float px = cx + (float) (rx / range) * half;
-                float py = cy + (float) (ry / range) * half;
-                if (px < x + 6f || px > x + width - 6f || py < y + 6f || py > y + height - 6f) continue;
+                float px = (float) (rx / range) * plotR;
+                float py = (float) (ry / range) * plotR;
+                float distPx = (float) Math.hypot(px, py);
+                if (distPx > plotR - 2f) {
+                    continue;
+                }
 
-                int dotCol = isPlayer ? palette.primary : palette.tertiary;
-                Render2D.drawCircle(vg, px, py, isPlayer ? 3.2f : 2.3f, dotCol);
+                boolean isFriend = isPlayer && FriendsManager.get() != null
+                        && FriendsManager.get().isFriend(e.getName().getString());
+                int dotCol = isFriend ? 0xFF34D399 : (isPlayer ? palette.primary : 0xFFFF6B7A);
+                Render2D.drawCircle(vg, cx + px, cy + py, isPlayer ? 2.8f : 2.1f, dotCol);
             }
-            Render2D.popScissor(vg);
         }
 
-        // Center player marker
-        Render2D.drawCircle(vg, cx, cy, 3.0f, palette.onSurface);
-        Render2D.drawTextBold(vg, I18n.tr("РАДАР", "RADAR"), x + 9f, y + 10f, 8.2f,
-                AetherPalette.withAlpha(palette.onSurfaceVariant, 180), NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
+        // Center directional player chevron pointing up
+        Render2D.drawFilledPoly3(vg, cx, cy - 4.2f, cx + 3.2f, cy + 3.2f, cx - 3.2f, cy + 3.2f,
+                palette.onSurface, palette.primary, 0.8f);
     }
 }

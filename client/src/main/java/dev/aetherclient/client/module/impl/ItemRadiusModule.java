@@ -21,7 +21,7 @@ public final class ItemRadiusModule extends Module {
     public final BooleanSetting throughWalls = addSetting(new BooleanSetting("through_walls", "Сквозь стены", false).withEn("Through Walls"));
 
     public ItemRadiusModule() {
-        super("item_radius", "Радиус подбора", "Голографический круг радиуса подбора предметов и подсветка стаков", Category.VISUAL);
+        super("item_radius", "Радиус подбора", "Голографический круг радиуса подбора предметов и подсветка стаков", Category.UTILITY);
         setEn("Item Radius", "Holographic pickup radius circle and dropped item stack visualizer");
     }
 }

@@ -1,6 +1,8 @@
 package dev.aetherclient.launcher.core.launch
 
 import dev.aetherclient.launcher.core.model.GameInstanceInfo
+import dev.aetherclient.launcher.core.platform.OsType
+import dev.aetherclient.launcher.core.platform.PlatformInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -30,6 +32,8 @@ object InstanceManager {
     private data class LauncherSource(
         val name: String,
         val binaryNames: List<String>,
+        val flatpakAppId: String?,
+        val extraBinPaths: List<Path>,
         val instanceRoots: List<Path>
     )
 
@@ -37,21 +41,38 @@ object InstanceManager {
         val home = Paths.get(System.getProperty("user.home"))
         val appDataEnv = System.getenv("APPDATA")
         val appData = if (!appDataEnv.isNullOrBlank()) Paths.get(appDataEnv) else home.resolve("AppData/Roaming")
+        val localAppDataEnv = System.getenv("LOCALAPPDATA")
+        val localAppData = if (!localAppDataEnv.isNullOrBlank()) Paths.get(localAppDataEnv) else home.resolve("AppData/Local")
+        val progFilesEnv = System.getenv("PROGRAMFILES")
+        val progFiles = if (!progFilesEnv.isNullOrBlank()) Paths.get(progFilesEnv) else Paths.get("C:/Program Files")
 
         return listOf(
             LauncherSource(
                 name = "FreesmLauncher",
                 binaryNames = listOf("freesmlauncher", "freesmlauncher.exe"),
-                instanceRoots = listOfNotNull(
+                flatpakAppId = "org.freesmlauncher.FreesmLauncher",
+                extraBinPaths = listOf(
+                    localAppData.resolve("Programs/FreesmLauncher/freesmlauncher.exe"),
+                    progFiles.resolve("FreesmLauncher/freesmlauncher.exe"),
+                    Paths.get("/Applications/Freesm Launcher.app/Contents/MacOS/freesmlauncher")
+                ),
+                instanceRoots = listOf(
                     home.resolve(".local/share/FreesmLauncher/instances"),
                     home.resolve(".var/app/org.freesmlauncher.FreesmLauncher/data/FreesmLauncher/instances"),
+                    home.resolve("Library/Application Support/FreesmLauncher/instances"),
                     appData.resolve("FreesmLauncher/instances")
                 )
             ),
             LauncherSource(
                 name = "PrismLauncher",
                 binaryNames = listOf("prismlauncher", "prismlauncher.exe"),
-                instanceRoots = listOfNotNull(
+                flatpakAppId = "org.prismlauncher.PrismLauncher",
+                extraBinPaths = listOf(
+                    localAppData.resolve("Programs/PrismLauncher/prismlauncher.exe"),
+                    progFiles.resolve("PrismLauncher/prismlauncher.exe"),
+                    Paths.get("/Applications/Prism Launcher.app/Contents/MacOS/prismlauncher")
+                ),
+                instanceRoots = listOf(
                     home.resolve(".local/share/PrismLauncher/instances"),
                     home.resolve(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances"),
                     home.resolve("Library/Application Support/PrismLauncher/instances"),
@@ -61,8 +82,14 @@ object InstanceManager {
             LauncherSource(
                 name = "MultiMC",
                 binaryNames = listOf("multimc", "multimc.exe"),
-                instanceRoots = listOfNotNull(
+                flatpakAppId = null,
+                extraBinPaths = listOf(
+                    localAppData.resolve("Programs/MultiMC/MultiMC.exe"),
+                    Paths.get("/Applications/MultiMC.app/Contents/MacOS/MultiMC")
+                ),
+                instanceRoots = listOf(
                     home.resolve(".local/share/multimc/instances"),
+                    home.resolve("Library/Application Support/MultiMC/instances"),
                     appData.resolve("MultiMC/instances")
                 )
             )
@@ -71,14 +98,19 @@ object InstanceManager {
 
     suspend fun discoverInstances(): List<GameInstanceInfo> = withContext(Dispatchers.IO) {
         val found = mutableListOf<GameInstanceInfo>()
+        val seenPaths = mutableSetOf<String>()
         for (source in defaultSources()) {
-            val bin = resolveBinary(source.binaryNames) ?: continue
+            val cmd = resolveLauncherCommand(source) ?: continue
+            val binary = cmd.first()
             for (root in source.instanceRoots) {
                 if (!Files.isDirectory(root)) continue
                 runCatching {
                     Files.list(root).use { stream ->
                         stream.filter { Files.isDirectory(it) }.forEach { dir ->
-                            parseInstanceDir(dir, source.name, bin)?.let(found::add)
+                            val canonical = dir.toAbsolutePath().normalize().toString()
+                            if (seenPaths.add(canonical)) {
+                                parseInstanceDir(dir, source.name, binary, cmd)?.let(found::add)
+                            }
                         }
                     }
                 }
@@ -91,7 +123,12 @@ object InstanceManager {
         )
     }
 
-    internal fun parseInstanceDir(dir: Path, launcherName: String, launcherBinary: String): GameInstanceInfo? {
+    internal fun parseInstanceDir(
+        dir: Path,
+        launcherName: String,
+        launcherBinary: String,
+        launcherCommand: List<String> = listOf(launcherBinary)
+    ): GameInstanceInfo? {
         val cfgPath = dir.resolve("instance.cfg")
         if (!Files.isRegularFile(cfgPath)) return null
 
@@ -123,7 +160,8 @@ object InstanceManager {
             instanceDirPath = dir.toAbsolutePath().toString(),
             mcVersion = mcVersion.ifBlank { "?" },
             isFabric = isFabric,
-            isCompatible = compatible
+            isCompatible = compatible,
+            launcherCommand = launcherCommand
         )
     }
 
@@ -139,13 +177,7 @@ object InstanceManager {
 
                 val original = Files.readString(cfgPath, StandardCharsets.UTF_8)
                 val patched = patchInstanceCfgForAgent(original, agentJar)
-                val tmpCfg = cfgPath.resolveSibling("instance.cfg.tmp")
-                Files.writeString(tmpCfg, patched, StandardCharsets.UTF_8)
-                runCatching {
-                    Files.move(tmpCfg, cfgPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                }.getOrElse {
-                    Files.move(tmpCfg, cfgPath, StandardCopyOption.REPLACE_EXISTING)
-                }
+                writeAtomically(cfgPath, patched)
 
                 val devNull = File("/dev/null")
                 val inputRedirect = if (devNull.exists()) {
@@ -153,7 +185,8 @@ object InstanceManager {
                 } else {
                     ProcessBuilder.Redirect.PIPE
                 }
-                val proc = ProcessBuilder(instance.launcherBinary, "--launch", instance.id)
+                val fullCmd = instance.launcherCommand + listOf("--launch", instance.id)
+                val proc = ProcessBuilder(fullCmd)
                     .redirectInput(inputRedirect)
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -167,6 +200,58 @@ object InstanceManager {
                 Unit
             }
         }
+
+    /**
+     * Strips any injected Aether -javaagent entry from all discovered instance.cfg files
+     * without removing user JVM arguments like -Xmx or GC flags.
+     */
+    suspend fun cleanAllPatchedInstances(): Int = withContext(Dispatchers.IO) {
+        var cleanedCount = 0
+        for (source in defaultSources()) {
+            for (root in source.instanceRoots) {
+                if (!Files.isDirectory(root)) continue
+                runCatching {
+                    Files.list(root).use { stream ->
+                        stream.filter { Files.isDirectory(it) }.forEach { dir ->
+                            val cfgPath = dir.resolve("instance.cfg")
+                            if (Files.isRegularFile(cfgPath)) {
+                                runCatching {
+                                    val original = Files.readString(cfgPath, StandardCharsets.UTF_8)
+                                    val cleaned = removeAgentFromInstanceCfg(original)
+                                    if (cleaned != original) {
+                                        writeAtomically(cfgPath, cleaned)
+                                        cleanedCount++
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cleanedCount
+    }
+
+    internal fun removeAgentFromInstanceCfg(cfgText: String): String {
+        val normalized = cfgText.replace("\r\n", "\n")
+        val lines = normalized.split('\n').toMutableList()
+        var modified = false
+        for (i in lines.indices) {
+            val trimmed = lines[i].trim()
+            if (trimmed.startsWith("JvmArgs=")) {
+                val raw = trimmed.substringAfter("JvmArgs=").trim()
+                val existing = unwrapQSettingsJvmArgs(raw)
+                val stripped = stripExistingAetherAgent(existing)
+                if (stripped != existing) {
+                    lines[i] = "JvmArgs=${escapeQSettings(stripped)}"
+                    modified = true
+                }
+            }
+        }
+        if (!modified) return cfgText
+        val joined = lines.joinToString("\n")
+        return if (joined.endsWith("\n")) joined else "$joined\n"
+    }
 
     internal fun patchInstanceCfgForAgent(cfgText: String, agentJar: Path): String {
         val absAgent = agentJar.toAbsolutePath().normalize().toString().replace('\\', '/')
@@ -208,13 +293,7 @@ object InstanceManager {
                 legacyOverrideIdx = i
             } else if (trimmed.startsWith("JvmArgs=")) {
                 jvmArgsLineIdx = i
-                existingJvmArgs = unescapeQSettings(trimmed.substringAfter("JvmArgs=").trim())
-                if (existingJvmArgs.length >= 2 && existingJvmArgs.startsWith('"') && existingJvmArgs.endsWith('"')) {
-                    val inner = existingJvmArgs.substring(1, existingJvmArgs.length - 1)
-                    if (!inner.contains('"')) {
-                        existingJvmArgs = inner.trim()
-                    }
-                }
+                existingJvmArgs = unwrapQSettingsJvmArgs(trimmed.substringAfter("JvmArgs=").trim())
             }
         }
 
@@ -234,8 +313,6 @@ object InstanceManager {
         if (jvmArgsLineIdx >= 0) {
             lines[jvmArgsLineIdx] = "JvmArgs=${escapeQSettings(combinedArgs)}"
         } else {
-            // Insert at the end of [General] — right before the next section
-            // header — so JvmArgs can never land inside a following section.
             val insertIdx = nextSectionIdx.coerceAtLeast(generalIdx + 1)
             lines.add(insertIdx, "JvmArgs=${escapeQSettings(combinedArgs)}")
         }
@@ -245,14 +322,29 @@ object InstanceManager {
     }
 
     /**
-     * instance.cfg is Qt QSettings INI: values escape backslashes and quotes.
-     * Round-tripping raw values corrupts Windows paths and quoted JVM args.
+     * Unwraps Qt QSettings string escaping safely without breaking a single quoted JVM flag
+     * like `"-javaagent:/dir with spaces/aether-agent.jar"`.
      */
+    internal fun unwrapQSettingsJvmArgs(rawValue: String): String {
+        val unescaped = unescapeQSettings(rawValue)
+        if (unescaped.length >= 2 && unescaped.startsWith('"') && unescaped.endsWith('"')) {
+            val inner = unescaped.substring(1, unescaped.length - 1)
+            // Preserve a single quoted -javaagent flag with spaces intact!
+            if (inner.startsWith("-javaagent:", ignoreCase = true) && !inner.contains(" -")) {
+                return unescaped
+            }
+            if (!inner.contains('"') || rawValue.contains("\\\"")) {
+                return inner.trim()
+            }
+        }
+        return unescaped
+    }
+
     internal fun escapeQSettings(value: String): String =
         value.replace("\\", "\\\\")
 
     internal fun unescapeQSettings(value: String): String =
-        value.replace("\\\\", "\\")
+        value.replace("\\\"", "\"").replace("\\\\", "\\")
 
     internal fun stripExistingAetherAgent(args: String): String {
         if (args.isBlank()) return ""
@@ -267,6 +359,16 @@ object InstanceManager {
         return withoutPathQuoted.replace(Regex("""\s+"""), " ").trim()
     }
 
+    private fun writeAtomically(target: Path, content: String) {
+        val tmpCfg = target.resolveSibling("${target.fileName}.tmp")
+        Files.writeString(tmpCfg, content, StandardCharsets.UTF_8)
+        runCatching {
+            Files.move(tmpCfg, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        }.getOrElse {
+            Files.move(tmpCfg, target, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
     private fun extractCfgValue(cfgText: String, key: String): String? {
         val prefix = "$key="
         for (line in cfgText.lineSequence()) {
@@ -278,7 +380,28 @@ object InstanceManager {
         return null
     }
 
-    private fun resolveBinary(names: List<String>): String? {
+    private fun resolveLauncherCommand(source: LauncherSource): List<String>? {
+        val nativeBin = resolveBinary(source.binaryNames, source.extraBinPaths)
+        if (nativeBin != null) {
+            return listOf(nativeBin)
+        }
+        if (PlatformInfo.os == OsType.LINUX && source.flatpakAppId != null) {
+            val flatpakBin = resolveBinary(listOf("flatpak"), emptyList())
+            val home = Paths.get(System.getProperty("user.home"))
+            val flatpakData = home.resolve(".var/app/${source.flatpakAppId}")
+            if (flatpakBin != null && Files.isDirectory(flatpakData)) {
+                return listOf(flatpakBin, "run", source.flatpakAppId)
+            }
+        }
+        return null
+    }
+
+    private fun resolveBinary(names: List<String>, extraPaths: List<Path>): String? {
+        for (explicit in extraPaths) {
+            if (Files.isRegularFile(explicit) && Files.isExecutable(explicit)) {
+                return explicit.toAbsolutePath().toString()
+            }
+        }
         val pathEnv = System.getenv("PATH").orEmpty()
         val pathDirs = pathEnv.split(File.pathSeparatorChar).filter { it.isNotBlank() }.map { Paths.get(it) }
         val fallbackDirs = listOf(Paths.get("/usr/bin"), Paths.get("/usr/local/bin"))

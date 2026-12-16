@@ -6,6 +6,8 @@ import dev.aetherclient.launcher.core.launch.InstanceManager
 import dev.aetherclient.launcher.core.model.LoaderSettings
 import dev.aetherclient.launcher.core.model.PaletteStyleOption
 import dev.aetherclient.launcher.core.storage.LauncherStateStore
+import dev.aetherclient.launcher.core.update.UpdateManager
+import dev.aetherclient.launcher.ui.state.LauncherController
 import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.test.Test
@@ -55,8 +57,22 @@ class LauncherCoreTest {
             cmdline = "/path/java -cp /libraries/net/fabricmc/fabric-loader/0.19.5/fabric-loader-0.19.5.jar:/libraries/com/mojang/minecraft/1.21.11/minecraft-1.21.11-client.jar org.prismlauncher.EntryPoint"
         )
         assertTrue(info != null && info.isMinecraft)
+        assertTrue(info.isCompatible12111)
+        assertEquals("1.21.11", info.mcVersion)
         assertEquals("Minecraft • Fabric", info.title)
         assertEquals("PID 65884 • optimization 1.21.11", info.subtitle)
+    }
+
+    @Test
+    fun `classifyProcess flags non-1_21_11 Minecraft JVM as incompatible`() {
+        val oldVer = JvmInjector.classifyProcess(
+            pid = "65900",
+            rawDisplay = "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            cmdline = "/usr/bin/java -cp /libraries/net/fabricmc/fabric-loader/0.16.0/fabric-loader.jar net.fabricmc.loader.impl.launch.knot.KnotClient --version 1.20.4"
+        )
+        assertTrue(oldVer != null && oldVer.isMinecraft)
+        assertEquals("1.20.4", oldVer.mcVersion)
+        assertFalse(oldVer.isCompatible12111)
     }
 
     @Test
@@ -81,6 +97,23 @@ class LauncherCoreTest {
                 "JvmArgs=-javaagent:/home/mark/.aether-client/payloads/aether-agent.jar -Xmx4G -XX:+UseG1GC"
             )
         )
+    }
+
+    @Test
+    fun `single-quoted javaagent with spaces survives repeated patching without duplication`() {
+        val dir = Files.createTempDirectory("aether spaced dir")
+        try {
+            val agent = dir.resolve("aether-agent.jar")
+            val original = "[General]\nOverrideJavaArgs=false\n"
+            val pass1 = InstanceManager.patchInstanceCfgForAgent(original, agent)
+            val pass2 = InstanceManager.patchInstanceCfgForAgent(pass1, agent)
+            assertEquals(pass1, pass2)
+
+            val cleaned = InstanceManager.removeAgentFromInstanceCfg(pass2)
+            assertFalse(cleaned.contains("aether-agent.jar"))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 
     @Test
@@ -151,5 +184,38 @@ class LauncherCoreTest {
     fun `resolvePayloadPath ignores syntactically invalid custom path without throwing`() {
         val fallback = LoaderBootstrapper.resolvePayloadPath("/tmp/bad\u0000path/aether-agent.jar")
         assertTrue(fallback.fileName.toString() == "aether-agent.jar")
+    }
+
+    @Test
+    fun `updateManager compares semver and prerelease versions accurately`() {
+        assertTrue(UpdateManager.isNewerVersion("1.2.0", "1.2.0-beta.1"))
+        assertTrue(UpdateManager.isNewerVersion("v1.2.0-beta.2", "1.2.0-beta.1"))
+        assertTrue(UpdateManager.isNewerVersion("1.3.0-alpha.1", "1.2.0"))
+        assertFalse(UpdateManager.isNewerVersion("1.2.0-beta.1", "1.2.0"))
+        assertFalse(UpdateManager.isNewerVersion("1.2.0", "1.2.0"))
+        assertFalse(UpdateManager.isNewerVersion("1.1.9", "1.2.0"))
+    }
+
+    @Test
+    fun `resetClientConfig only deletes client_json and preserves named user profiles`() {
+        val dir = Files.createTempDirectory("aether-cfg-reset-test")
+        try {
+            val active = dir.resolve("client.json")
+            val personal = dir.resolve("my_pvp_setup.json")
+            Files.writeString(active, """{"modules":{}}""")
+            Files.writeString(personal, """{"modules":{"esp":{"enabled":true}}}""")
+
+            val controller = LauncherController(autoStart = false)
+            try {
+                controller.resetClientConfigBlocking(dir)
+            } finally {
+                controller.close()
+            }
+
+            assertFalse(Files.exists(active), "client.json must be deleted on reset")
+            assertTrue(Files.exists(personal), "User's named profile must NEVER be deleted on reset")
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 }

@@ -23,7 +23,7 @@ public final class MotionBlurModule extends Module {
     );
 
     public MotionBlurModule() {
-        super("motion_blur", "Motion Blur", "Кинематографичный размытый шлейф и хроматическая аберрация при резком движении камеры", Category.VISUAL);
+        super("motion_blur", "Motion Blur", "Кинематографичный размытый шлейф и хроматическая аберрация при резком движении камеры", Category.WORLD);
         setEn("Motion Blur", "Cinematic motion blur and chromatic aberration on fast camera movement");
     }
 }

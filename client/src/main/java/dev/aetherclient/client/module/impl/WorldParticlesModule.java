@@ -29,7 +29,7 @@ public final class WorldParticlesModule extends Module {
     public final BooleanSetting spin = addSetting(new BooleanSetting("spin", "Вращение частиц", true).withEn("Rotate Particles"));
 
     public WorldParticlesModule() {
-        super("world_particles", "Мировые частицы", "Атмосферные 3D частицы вокруг игрока: лепестки сакуры, светлячки, звёздная пыль", Category.VISUAL);
+        super("world_particles", "Мировые частицы", "Атмосферные 3D частицы вокруг игрока: лепестки сакуры, светлячки, звёздная пыль", Category.WORLD);
         setEn("World Particles", "Atmospheric 3D world particles around player: sakura petals, fireflies, stardust, embers");
     }
 }

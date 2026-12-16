@@ -3,6 +3,7 @@ package dev.aetherclient.client.hud.impl;
 import dev.aetherclient.client.hud.HudElement;
 import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.impl.HudModule;
+import dev.aetherclient.client.module.setting.NumberSetting;
 import dev.aetherclient.client.render.NanoVgEngine;
 import dev.aetherclient.client.render.Render2D;
 import dev.aetherclient.client.theme.AetherPalette;
@@ -13,16 +14,26 @@ public final class CoordsHud extends HudElement {
     private final HudModule hudModule;
 
     public CoordsHud(HudModule hudModule) {
-        super("coords", "Координаты", 0.014f, 0.965f);
+        super("coords", "Координаты", 0.012f, 0.088f);
         setTitleEn("Coordinates");
         this.hudModule = hudModule;
         this.width = 168f;
-        this.height = 32f;
+        this.height = 38f;
     }
 
     @Override
     public boolean isActive() {
         return hudModule.isEnabled() && hudModule.coords.isEnabled();
+    }
+
+    @Override
+    public void setActive(boolean enabled) {
+        hudModule.coords.setValue(enabled);
+    }
+
+    @Override
+    public NumberSetting getScaleSetting() {
+        return hudModule.scaleCoords;
     }
 
     @Override
@@ -46,11 +57,11 @@ public final class CoordsHud extends HudElement {
         }
 
         String mainText = String.format("XYZ  %d, %d, %d", px, py, pz);
-        float mainW = Render2D.measureTextBold(vg, mainText, 11.2f);
-        float dimW = Render2D.measureTextBold(vg, dimLabel, 9.8f) + 12f;
-        float altW = altCoords.isEmpty() ? 0f : Render2D.measureText(vg, altCoords, 9.8f);
+        float mainW = Render2D.measureTextBold(vg, mainText, 10.6f);
+        float dimW = Render2D.measureTextBold(vg, dimLabel, 9.0f) + 12f;
+        float altW = altCoords.isEmpty() ? 0f : Render2D.measureText(vg, altCoords, 9.2f);
         this.width = Math.max(mainW + dimW + 24f, altW + 22f);
-        this.height = altCoords.isEmpty() ? 28f : 38f;
+        this.height = altCoords.isEmpty() ? 27f : 38f;
         this.elementScale = hudModule.scaleCoords.asFloat();
     }
 
@@ -78,25 +89,22 @@ public final class CoordsHud extends HudElement {
         }
 
         String mainText = String.format("XYZ  %d, %d, %d", px, py, pz);
-        float mainW = Render2D.measureTextBold(vg, mainText, 11.2f);
-        float dimW = Render2D.measureTextBold(vg, dimLabel, 9.8f) + 12f;
-        float altW = altCoords.isEmpty() ? 0f : Render2D.measureText(vg, altCoords, 9.8f);
+        float mainW = Render2D.measureTextBold(vg, mainText, 10.6f);
+        float dimW = Render2D.measureTextBold(vg, dimLabel, 9.0f) + 12f;
+        float altW = altCoords.isEmpty() ? 0f : Render2D.measureText(vg, altCoords, 9.2f);
         this.width = Math.max(mainW + dimW + 24f, altW + 22f);
-        this.height = altCoords.isEmpty() ? 28f : 38f;
+        this.height = altCoords.isEmpty() ? 27f : 38f;
 
-        Render2D.drawLiquidGlassPanel(
-                engine, x, y, width, height, 8.5f, screenW, screenH, palette,
-                hudModule.glassOpacity.asFloat(), -999f, -999f, 0f
-        );
+        Render2D.drawHudGlass(engine, x, y, width, height, 8.5f, screenW, screenH, palette, hudModule.glassOpacity.asFloat());
 
-        Render2D.drawTextBold(vg, mainText, x + 9.5f, y + 13.5f, 11.2f, palette.onSurface, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
+        Render2D.drawTextBold(vg, mainText, x + 9.5f, y + 13.5f, 10.6f, palette.onSurface, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
 
         float badgeX = x + width - dimW - 6.5f;
-        Render2D.drawRoundedRect(vg, badgeX, y + 5.5f, dimW, 15.5f, 5.5f, AetherPalette.withAlpha(palette.primaryContainer, 210));
-        Render2D.drawTextBold(vg, dimLabel, badgeX + dimW * 0.5f, y + 13.5f, 9.8f, palette.onSurface, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+        Render2D.drawRoundedRect(vg, badgeX, y + 5.5f, dimW, 15f, 5f, AetherPalette.withAlpha(palette.primaryContainer, 210));
+        Render2D.drawTextBold(vg, dimLabel, badgeX + dimW * 0.5f, y + 13.2f, 9.0f, palette.onSurface, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
 
         if (!altCoords.isEmpty()) {
-            Render2D.drawText(vg, altCoords, x + 9.5f, y + 28f, 9.8f, palette.onSurfaceVariant, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
+            Render2D.drawText(vg, altCoords, x + 9.5f, y + 28f, 9.2f, palette.onSurfaceVariant, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
         }
     }
 }

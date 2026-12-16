@@ -17,7 +17,7 @@ public final class NotificationsModule extends Module {
     public final NumberSetting colorSpeed = addSetting(new NumberSetting("color_speed", "Скорость цвета", 1.0, 0.2, 4.0, 0.1).withEn("Color Speed"));
 
     public NotificationsModule() {
-        super("notifications", "Уведомления", "Стеклянные всплывающие уведомления о событиях и переключении модулей", Category.CLIENT);
+        super("notifications", "Уведомления", "Стеклянные всплывающие уведомления о событиях и переключении модулей", Category.HUD);
         setEn("Notifications", "Glass toast notifications for events and module toggles");
         setEnabled(true);
     }

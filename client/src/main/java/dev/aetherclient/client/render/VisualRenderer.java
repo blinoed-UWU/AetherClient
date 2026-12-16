@@ -1,5 +1,8 @@
 package dev.aetherclient.client.render;
 
+import dev.aetherclient.client.audio.SoundEngine;
+import dev.aetherclient.client.friend.FriendsManager;
+import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.ModuleManager;
 import dev.aetherclient.client.notify.ToastManager;
 import dev.aetherclient.client.theme.AetherPalette;
@@ -7,37 +10,55 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.PlayerListEntry;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.FoodComponent;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.TntEntity;
+import net.minecraft.entity.mob.CreeperEntity;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.passive.PassiveEntity;
+import net.minecraft.entity.player.HungerManager;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.projectile.ProjectileEntity;
+import net.minecraft.entity.projectile.thrown.EnderPearlEntity;
 import net.minecraft.item.BowItem;
 import net.minecraft.item.CrossbowItem;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.item.TridentItem;
-import net.minecraft.world.RaycastContext;
+import net.minecraft.text.Text;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.EntityHitResult;
+import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.RaycastContext;
 import org.joml.Vector3f;
 import org.lwjgl.nanovg.NVGColor;
 import org.lwjgl.nanovg.NVGPaint;
 import org.lwjgl.nanovg.NanoVG;
 import org.lwjgl.system.MemoryStack;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -48,13 +69,13 @@ public final class VisualRenderer {
     private static final class Pool<T> {
         private final ArrayDeque<T> free = new ArrayDeque<>();
         private final Supplier<T> factory;
-        private final java.util.function.Consumer<T> reset;
+        private final Consumer<T> reset;
 
         Pool(Supplier<T> factory) {
             this(factory, null);
         }
 
-        Pool(Supplier<T> factory, java.util.function.Consumer<T> reset) {
+        Pool(Supplier<T> factory, Consumer<T> reset) {
             this.factory = factory;
             this.reset = reset;
         }
@@ -141,12 +162,22 @@ public final class VisualRenderer {
         double[] boltZ;
     }
 
+    private static final class TotemRing {
+        double x, y, z;
+        float age;
+        float maxAge;
+        float maxRadius;
+        int color;
+    }
+
     private final WorldToScreen wts = new WorldToScreen();
     private final float[] ptScratch = new float[3];
     private final float[] ptScratch2 = new float[3];
     private final float[] ptScratch3 = new float[3];
     private final float[] ptScratch4 = new float[3];
+    private final float[] segScratch = new float[4];
     private final float[] boxRect = new float[4];
+    private final float[] arrowAnglesScratch = new float[64];
     private final Vector3f dirVec = new Vector3f();
 
     private static final int[][] CUBE_EDGES = {
@@ -168,7 +199,9 @@ public final class VisualRenderer {
     private final float[] polyScratchY = new float[4];
     private final float[] hatBaseScrX = new float[65];
     private final float[] hatBaseScrY = new float[65];
+    private final float[] hatBaseDepth = new float[65];
     private final boolean[] hatBaseVis = new boolean[65];
+    private final int[] hatOrderScratch = new int[65];
     private final float[][] targetMidPts = new float[6][2];
     private final boolean[] targetMidVis = new boolean[6];
 
@@ -203,11 +236,14 @@ public final class VisualRenderer {
     });
 
     private final List<JumpCircle> jumpCircles = new ArrayList<>();
+    private final List<TotemRing> totemRings = new ArrayList<>();
     private final Deque<TrailPoint> trailPoints = new ArrayDeque<>();
     private final Deque<BreadcrumbPoint> breadcrumbPoints = new ArrayDeque<>();
     private final List<HitSpark> hitSparks = new ArrayList<>();
+    private final List<HitSpark> sprintSparks = new ArrayList<>();
     private final List<HitTint> hitTints = new ArrayList<>();
     private final List<AmbientParticle> ambientParticles = new ArrayList<>();
+    private final List<AmbientParticle> snowParticles = new ArrayList<>();
     private final List<FloatingDamage> floatingDamages = new ArrayList<>();
     private final Pool<WorldParticle> worldParticlePool = new Pool<>(WorldParticle::new, p -> {
         p.x = p.y = p.z = 0;
@@ -216,8 +252,9 @@ public final class VisualRenderer {
     });
     private final List<WorldParticle> worldParticles = new ArrayList<>();
     private final List<ActiveKillEffect> activeKillEffects = new ArrayList<>();
-    private final java.util.Set<Integer> deadEntitiesTriggered = new java.util.HashSet<>();
-    private final java.util.Map<Integer, Float> trackedHealth = new java.util.HashMap<>();
+    private final Set<Integer> deadEntitiesTriggered = new HashSet<>();
+    private final Map<Integer, Float> trackedHealth = new HashMap<>();
+    private final Set<Integer> trackedAliveIds = new HashSet<>();
     private final Random rng = new Random(0xAE7E4L);
 
     private boolean wasOnGround = true;
@@ -246,8 +283,9 @@ public final class VisualRenderer {
     private float mbSmoothOffX = Float.NaN;
     private float mbSmoothOffY = 0f;
     private float mbSmoothStrength = 0f;
-    // Crosshair hitmarker and smooth block overlay state
+    // Crosshair hitmarker, heartbeat timer, and smooth block overlay state
     private long hitmarkerTimeMs = 0L;
+    private long heartbeatTimerMs = 0L;
     private double smoothBlockX = Double.NaN;
     private double smoothBlockY = 0.0;
     private double smoothBlockZ = 0.0;
@@ -257,9 +295,28 @@ public final class VisualRenderer {
     private float smoothBlockAlpha = 0f;
     private float smoothAspect = Float.NaN;
     private float hotbarSlideSlot = 0f;
+    private float tabOpenAnim = 0f;
+    private float cameraShakeTimer = 0f;
+    private float cameraShakeIntensity = 0f;
+
+    private static Field cachedBreakProgressField = null;
+    private static boolean breakProgressResolved = false;
+    private static Field cachedTabHeaderField = null;
+    private static Field cachedTabFooterField = null;
+    private static boolean tabHeaderFooterResolved = false;
 
     public WorldToScreen getWorldToScreen() {
         return wts;
+    }
+
+    public float getCameraShakeYaw() {
+        if (cameraShakeTimer <= 0.001f) return 0f;
+        return (float) Math.sin(globalTime * 48.0) * cameraShakeIntensity * cameraShakeTimer;
+    }
+
+    public float getCameraShakePitch() {
+        if (cameraShakeTimer <= 0.001f) return 0f;
+        return (float) Math.cos(globalTime * 41.0) * cameraShakeIntensity * 0.7f * cameraShakeTimer;
     }
 
     public void onAttackEntity(Entity target) {
@@ -316,10 +373,11 @@ public final class VisualRenderer {
         }
         activeKillEffects.add(eff);
 
-        dev.aetherclient.client.audio.SoundEngine.get().playKillSound(mc, mm.killEffect.soundEffect.getValue(), 0.9f);
+        SoundEngine.get().playKillSound(mc, mm.killEffect.soundEffect.getValue(), 0.9f);
 
         if (mm.killEffect.screenShake.isEnabled()) {
-            damageFlash = Math.max(damageFlash, 0.6f);
+            cameraShakeTimer = 1.0f;
+            cameraShakeIntensity = 1.4f;
         }
     }
 
@@ -361,20 +419,26 @@ public final class VisualRenderer {
         for (TrailPoint t : trailPoints) trailPointPool.release(t);
         for (BreadcrumbPoint b : breadcrumbPoints) breadcrumbPool.release(b);
         for (HitSpark s : hitSparks) hitSparkPool.release(s);
+        for (HitSpark s : sprintSparks) hitSparkPool.release(s);
         for (AmbientParticle p : ambientParticles) particlePool.release(p);
+        for (AmbientParticle p : snowParticles) particlePool.release(p);
         for (FloatingDamage fd : floatingDamages) floatingDamagePool.release(fd);
         for (WorldParticle wp : worldParticles) worldParticlePool.release(wp);
         jumpCircles.clear();
+        totemRings.clear();
         trailPoints.clear();
         breadcrumbPoints.clear();
         hitSparks.clear();
+        sprintSparks.clear();
         hitTints.clear();
         ambientParticles.clear();
+        snowParticles.clear();
         floatingDamages.clear();
         worldParticles.clear();
         activeKillEffects.clear();
         deadEntitiesTriggered.clear();
         trackedHealth.clear();
+        trackedAliveIds.clear();
         activeTarget = null;
         prevPlayerHealth = -1f;
         damageFlash = 0f;
@@ -388,8 +452,10 @@ public final class VisualRenderer {
         smoothBlockX = Double.NaN;
         smoothBlockAlpha = 0f;
         smoothAspect = Float.NaN;
+        tabOpenAnim = 0f;
+        cameraShakeTimer = 0f;
+        cameraShakeIntensity = 0f;
     }
-
 
     public void renderWorldVisuals(
             MinecraftClient mc,
@@ -404,44 +470,23 @@ public final class VisualRenderer {
 
         if (mc.world != lastWorldRef) {
             lastWorldRef = mc.world;
-            for (JumpCircle c : jumpCircles) jumpCirclePool.release(c);
-            for (TrailPoint t : trailPoints) trailPointPool.release(t);
-            for (BreadcrumbPoint b : breadcrumbPoints) breadcrumbPool.release(b);
-            for (HitSpark s : hitSparks) hitSparkPool.release(s);
-            for (FloatingDamage fd : floatingDamages) floatingDamagePool.release(fd);
-            for (AmbientParticle p : ambientParticles) particlePool.release(p);
-            for (WorldParticle wp : worldParticles) worldParticlePool.release(wp);
-            jumpCircles.clear();
-            trailPoints.clear();
-            breadcrumbPoints.clear();
-            hitSparks.clear();
-            hitTints.clear();
-            floatingDamages.clear();
-            ambientParticles.clear();
-            worldParticles.clear();
-            activeKillEffects.clear();
-            deadEntitiesTriggered.clear();
-            trackedHealth.clear();
-            activeTarget = null;
-            hasLastTrail = false;
-            hasLastCrumb = false;
-            prevYaw = Float.NaN;
-            prevPitch = Float.NaN;
-            mbSmoothOffX = Float.NaN;
-            mbSmoothStrength = 0f;
-            prevYVelocity = 0.0;
+            reset();
             prevPlayerHealth = mc.player.getHealth();
         }
 
         this.lastModuleManager = mm;
+        if (cameraShakeTimer > 0f) {
+            cameraShakeTimer = Math.max(0f, cameraShakeTimer - dt * 3.8f);
+        }
+
         if (mm.hpCounter.isEnabled()) {
             updateHpTracking(mc, mm);
         }
 
-        globalTimeD += dt; globalTime = (float) globalTimeD;
-        float tickDelta = mc.getRenderTickCounter() != null ? mc.getRenderTickCounter().getTickProgress(false) : 1f;
-        float fovOverride = mm.zoom.isEnabled() ? mm.zoom.getEffectiveFov(mc) : -1f;
-        wts.prepare(mc, screenW, screenH, fovOverride, tickDelta);
+        globalTimeD += dt;
+        globalTime = (float) globalTimeD;
+        float tickDelta = mc.getRenderTickCounter() != null ? mc.getRenderTickCounter().getTickProgress(true) : 1f;
+        wts.prepare(mc, screenW, screenH, -1f, tickDelta);
 
         long vg = engine.handle();
 
@@ -457,12 +502,35 @@ public final class VisualRenderer {
         if (mm.jumpCircles.isEnabled() && wts.isValid()) {
             renderJumpCircles(mc, mm, vg, palette, dt);
         } else if (!jumpCircles.isEmpty()) {
+            for (JumpCircle jc : jumpCircles) jumpCirclePool.release(jc);
             jumpCircles.clear();
+        }
+
+        if (mm.totemEffects.isEnabled()) {
+            var pop = mm.totemEffects.pollPendingRing();
+            while (pop != null) {
+                TotemRing tr = new TotemRing();
+                tr.x = pop.x;
+                tr.y = pop.y;
+                tr.z = pop.z;
+                tr.age = 0f;
+                tr.maxAge = pop.duration;
+                tr.maxRadius = pop.radius;
+                tr.color = pop.color;
+                totemRings.add(tr);
+                pop = mm.totemEffects.pollPendingRing();
+            }
+            if (!totemRings.isEmpty() && wts.isValid()) {
+                renderTotemRings(vg, dt);
+            }
+        } else if (!totemRings.isEmpty()) {
+            totemRings.clear();
         }
 
         if (mm.trails.isEnabled() && wts.isValid()) {
             renderTrails(mc, mm, vg, palette, tickDelta);
         } else if (!trailPoints.isEmpty()) {
+            for (TrailPoint tp : trailPoints) trailPointPool.release(tp);
             trailPoints.clear();
             hasLastTrail = false;
         }
@@ -470,50 +538,56 @@ public final class VisualRenderer {
         if (mm.hitParticles.isEnabled() && wts.isValid()) {
             renderHitSparks(mm, vg, palette, dt);
         } else if (!hitSparks.isEmpty()) {
+            for (HitSpark hs : hitSparks) hitSparkPool.release(hs);
             hitSparks.clear();
+        }
+
+        if (mm.autoSprint.isEnabled() && mm.autoSprint.sprintParticles.isEnabled() && wts.isValid()) {
+            renderSprintParticles(mc, mm, vg, dt);
+        } else if (!sprintSparks.isEmpty()) {
+            for (HitSpark sp : sprintSparks) hitSparkPool.release(sp);
+            sprintSparks.clear();
         }
 
         if (mm.crosshair.isEnabled() && mc.currentScreen == null) {
             renderCustomCrosshair(mc, mm, vg, palette, screenW, screenH);
         }
 
-        if (mm.ambience.isEnabled() && mm.ambience.vignette.isEnabled()) {
-            drawEdgeVignette(vg, screenW, screenH, AetherPalette.withAlpha(mm.ambience.vignetteColor.getValue(), Math.round(mm.ambience.vignetteAlpha.asFloat() * 220f)));
+        if (mm.ambience.isEnabled()) {
+            renderAmbienceOverlays(mm, vg, screenW, screenH);
         }
 
         if (mm.damageVignette.isEnabled()) {
             renderDamageVignette(mc, mm, vg, dt, screenW, screenH);
         }
 
-        boolean weatherSnow = mm.weather.isEnabled() && ("Снег".equals(mm.weather.mode.getValue()) || mm.weather.snowflakesEverywhere.isEnabled());
-        if ((mm.particles.isEnabled() || weatherSnow) && wts.isValid()) {
-            renderAmbientParticles(mc, mm, vg, palette, screenW, screenH, dt, weatherSnow);
+        if (mm.zoom.isEnabled() && mm.zoom.vignette.isEnabled()) {
+            renderZoomVignette(mm, vg, screenW, screenH);
+        }
+
+        if (mm.particles.isEnabled() && wts.isValid()) {
+            renderAmbientParticles(mc, mm, vg, palette, screenW, screenH, dt);
         } else if (!ambientParticles.isEmpty()) {
+            for (AmbientParticle ap : ambientParticles) particlePool.release(ap);
             ambientParticles.clear();
         }
 
-        if (mm.autoSprint.isEnabled() && mm.autoSprint.sprintParticles.isEnabled()
-                && mc.player.isSprinting() && mc.player.isOnGround() && rng.nextFloat() < dt * 28f) {
-            HitSpark sp = hitSparkPool.acquire();
-            sp.x = mc.player.getX() + (rng.nextDouble() - 0.5) * 0.4;
-            sp.y = mc.player.getY() + 0.08;
-            sp.z = mc.player.getZ() + (rng.nextDouble() - 0.5) * 0.4;
-            sp.vx = (rng.nextDouble() - 0.5) * 0.7;
-            sp.vy = 0.4 + rng.nextDouble() * 0.6;
-            sp.vz = (rng.nextDouble() - 0.5) * 0.7;
-            sp.age = 0f;
-            sp.maxAge = 0.35f;
-            hitSparks.add(sp);
-            if (wts.project(sp.x, sp.y, sp.z, ptScratch)) {
-                int pCol = mm.autoSprint.particleColor.getValue();
-                Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], 2.6f, AetherPalette.withAlpha(pCol, 190));
-            }
+        boolean weatherSnow = mm.weather.isEnabled()
+                && ("Снег".equals(mm.weather.mode.getValue()) || mm.weather.snowflakesEverywhere.isEnabled());
+        if (weatherSnow && wts.isValid()) {
+            renderWeatherSnow(mc, mm, vg, dt);
+        } else if (!snowParticles.isEmpty()) {
+            for (AmbientParticle sp : snowParticles) particlePool.release(sp);
+            snowParticles.clear();
         }
 
         if (activeTarget != null && (!activeTarget.isAlive() || activeTarget.getHealth() <= 0f)) {
             if (deadEntitiesTriggered.add(activeTarget.getId())) {
                 spawnKillEffect(activeTarget.getX(), activeTarget.getY(), activeTarget.getZ(), mm, mc);
             }
+        }
+        if (!deadEntitiesTriggered.isEmpty()) {
+            deadEntitiesTriggered.removeIf(id -> mc.world.getEntityById(id) == null);
         }
 
         if (mm.worldParticles.isEnabled() && wts.isValid()) {
@@ -586,9 +660,11 @@ public final class VisualRenderer {
             renderPearlPredict(mc, mm, vg, palette, tickDelta);
         }
 
-        if (mm.customSky.isEnabled()) {
-            renderCustomSky(mc, mm, vg, palette, screenW, screenH, dt);
-        } else if (mm.timeChanger.isEnabled() && mm.timeChanger.skyboxTint.isEnabled()) {
+        if (mm.tntTimer.isEnabled() && wts.isValid()) {
+            renderTntTimer(mc, mm, vg, palette, tickDelta);
+        }
+
+        if (mm.timeChanger.isEnabled() && mm.timeChanger.skyboxTint.isEnabled() && !mm.customSky.isEnabled()) {
             renderSkyTint(mm, vg, palette, screenW, screenH);
         }
 
@@ -601,11 +677,13 @@ public final class VisualRenderer {
         }
 
         if (mm.scoreboard.isEnabled()) {
-            renderCustomScoreboard(mc, mm, vg, palette, screenW, screenH);
+            renderCustomScoreboard(mc, mm, engine, palette, screenW, screenH);
         }
 
         if (mm.tabList.isEnabled()) {
-            renderCustomTabList(mc, mm, vg, palette, screenW, screenH);
+            renderCustomTabList(mc, mm, engine, palette, screenW, screenH, dt);
+        } else {
+            tabOpenAnim = 0f;
         }
 
         if (mm.notifications.isEnabled()) {
@@ -616,27 +694,16 @@ public final class VisualRenderer {
             renderItemRadius(mc, mm, vg, palette, tickDelta);
         }
 
-        if (mm.totemEffects.isEnabled()) {
-            var pop = mm.totemEffects.pollPendingRing();
-            while (pop != null) {
-                JumpCircle jc = jumpCirclePool.acquire();
-                jc.x = pop.x;
-                jc.y = pop.y;
-                jc.z = pop.z;
-                jc.age = 0f;
-                jc.maxAge = pop.duration;
-                jc.maxRadius = pop.radius;
-                jumpCircles.add(jc);
-                pop = mm.totemEffects.pollPendingRing();
-            }
-        }
-
         if (mm.waypoints.isEnabled() && wts.isValid()) {
             renderWaypoints(mc, mm, vg, palette);
         }
 
         if (mm.customHotbar.isEnabled() && mc.currentScreen == null) {
             renderCustomHotbar(mc, mm, engine, palette, screenW, screenH, dt);
+        }
+
+        if (mm.saturationOverlay.isEnabled() && mc.currentScreen == null) {
+            renderSaturationOverlay(mc, mm, engine, palette, screenW, screenH);
         }
 
         if (mm.hpFocus.isEnabled() && mc.currentScreen == null) {
@@ -667,12 +734,18 @@ public final class VisualRenderer {
         float arrMaxDistSq = (float) (mm.arrows.maxDistance.getValue() * mm.arrows.maxDistance.getValue());
 
         float trStartX = screenW * 0.5f;
-        float trStartY = "Низ".equals(mm.tracers.origin.getValue()) ? screenH - 4f : screenH * 0.5f;
+        String trOrigin = mm.tracers.origin.getValue();
+        float trStartY = switch (trOrigin) {
+            case "Низ" -> screenH - 4f;
+            case "Голова" -> screenH * 0.22f;
+            default -> screenH * 0.5f;
+        };
 
         Vec3d camPos = wts.getCamPos();
+        int arrowCount = 0;
 
         for (Entity e : mc.world.getEntities()) {
-            if (e == mc.player || !e.isAlive()) continue;
+            if (e == mc.player || !e.isAlive() || mm.freecam.isDummy(e)) continue;
             boolean isPlayer = e instanceof PlayerEntity;
             boolean isHostile = e instanceof HostileEntity;
             boolean isPassive = e instanceof PassiveEntity;
@@ -684,8 +757,8 @@ public final class VisualRenderer {
             double dz = e.getZ() - camPos.z;
             double distSq = dx * dx + dy * dy + dz * dz;
 
-            boolean isFriend = isPlayer && dev.aetherclient.client.friend.FriendsManager.get() != null
-                    && dev.aetherclient.client.friend.FriendsManager.get().isFriend(e.getName().getString());
+            boolean isFriend = isPlayer && FriendsManager.get() != null
+                    && FriendsManager.get().isFriend(e.getName().getString());
             boolean isFriendHurt = isFriend && e instanceof LivingEntity le && le.hurtTime > 0;
 
             int entityCol = isFriendHurt ? ((globalTime * 8 % 2 < 1) ? 0xFFFF1744 : 0xFFFF5252)
@@ -702,7 +775,10 @@ public final class VisualRenderer {
 
             // 1. Tracers (tapered with soft glow for depth)
             if (tracersOn && distSq <= trMaxDistSq && (mm.tracers.throughWalls.isEnabled() || canSee)
-                    && ((isPlayer && mm.tracers.players.isEnabled()) || (isHostile && mm.tracers.hostiles.isEnabled()))) {
+                    && ((isPlayer && mm.tracers.players.isEnabled())
+                    || (isHostile && mm.tracers.hostiles.isEnabled())
+                    || (isPassive && mm.tracers.passives.isEnabled())
+                    || (isItem && mm.tracers.items.isEnabled()))) {
                 double targetY = mm.tracers.stemHead.isEnabled()
                         ? lerped.y + e.getEyeHeight(e.getPose())
                         : lerped.y + e.getHeight() * 0.5;
@@ -711,11 +787,15 @@ public final class VisualRenderer {
                     float maxD = Math.max(1f, mm.tracers.maxDistance.asFloat());
                     float distT = Math.min(1f, dist / maxD);
                     int trCol = switch (mm.tracers.colorMode.getValue()) {
-                        case "Дистанция" -> AetherPalette.lerpArgb(mm.tracers.closeColor.getValue(), mm.tracers.farColor.getValue(), distT);
+                        case "По дистанции", "Дистанция" -> AetherPalette.lerpArgb(
+                                mm.tracers.closeColor.getValue(), mm.tracers.farColor.getValue(), distT);
+                        case "Статика" -> isFriend ? mm.tracers.friendColor.getValue() : mm.tracers.color.getValue();
                         case "Радуга" -> AetherPalette.rainbow(globalTime * 0.6f + distT * 0.3f);
-                        case "Здоровье" -> (e instanceof LivingEntity le)
-                                ? AetherPalette.lerpArgb(0xFFEF4444, 0xFF22C55E, Math.max(0f, Math.min(1f, le.getHealth() / Math.max(1f, le.getMaxHealth()))))
+                        case "По здоровью", "Здоровье" -> (e instanceof LivingEntity le)
+                                ? AetherPalette.lerpArgb(0xFFEF4444, 0xFF22C55E,
+                                Math.max(0f, Math.min(1f, le.getHealth() / Math.max(1f, le.getMaxHealth()))))
                                 : entityCol;
+                        case "Команда / Друзья" -> isFriend ? mm.tracers.friendColor.getValue() : entityCol;
                         default -> entityCol;
                     };
                     float alpha = Math.max(0.18f, Math.min(0.88f, 1.0f - dist / (maxD * 1.1f)));
@@ -732,31 +812,60 @@ public final class VisualRenderer {
                 }
             }
 
-            // 2. Arrows (off-screen indicators)
+            Box bb = e.getBoundingBox().offset(ox, oy, oz).expand(0.06, 0.08, 0.06);
+            boolean boxProjected = wts.projectBox(bb, boxRect, ptScratch);
+
+            // 2. Arrows (true horizontal azimuth off-screen indicators with angular de-clustering)
             if (arrowsOn && distSq <= arrMaxDistSq && (mm.arrows.throughWalls.isEnabled() || canSee)
-                    && ((isPlayer && mm.arrows.players.isEnabled()) || (isHostile && mm.arrows.hostiles.isEnabled()))) {
-                boolean onScreen = wts.project(lerped.x, lerped.y + e.getHeight() * 0.5, lerped.z, ptScratch)
-                        && ptScratch[0] >= 12f && ptScratch[0] <= screenW - 12f
-                        && ptScratch[1] >= 12f && ptScratch[1] <= screenH - 12f;
+                    && ((isPlayer && mm.arrows.players.isEnabled())
+                    || (isHostile && mm.arrows.hostiles.isEnabled())
+                    || (isPassive && mm.arrows.passives.isEnabled()))) {
+                boolean onScreen = boxProjected
+                        && boxRect[2] >= 12f && boxRect[0] <= screenW - 12f
+                        && boxRect[3] >= 12f && boxRect[1] <= screenH - 12f;
                 if (!onScreen) {
                     wts.projectDirection(lerped.x, lerped.y + e.getHeight() * 0.5, lerped.z, dirVec);
-                    float angle = (float) Math.atan2(-dirVec.y, dirVec.x);
-                    float r = mm.arrows.radius.asFloat();
-                    float sz = mm.arrows.size.asFloat();
-                    float ax = screenW * 0.5f + (float) Math.cos(angle) * r;
-                    float ay = screenH * 0.5f + (float) Math.sin(angle) * r;
+                    float angle = WorldToScreen.computeHorizontalBearing(dirVec);
+                    // 9-degree minimum angular separation to avoid stacked arrows
+                    float minSep = 0.157f;
+                    for (int pass = 0; pass < 3; pass++) {
+                        for (int k = 0; k < arrowCount; k++) {
+                            float diff = wrapRad(angle - arrowAnglesScratch[k]);
+                            if (Math.abs(diff) < minSep) {
+                                angle += (diff >= 0f ? 1f : -1f) * (minSep - Math.abs(diff));
+                            }
+                        }
+                    }
+                    if (arrowCount < arrowAnglesScratch.length) {
+                        arrowAnglesScratch[arrowCount++] = angle;
+                    }
+
                     float dist = (float) Math.sqrt(distSq);
                     float distT = Math.min(1f, dist / Math.max(1f, mm.arrows.maxDistance.asFloat()));
+                    float r = mm.arrows.radius.asFloat();
+                    float pulseScale = (mm.arrows.pulse.isEnabled() && dist < 16f)
+                            ? (1f + 0.14f * (1f - dist / 16f) * (float) Math.sin(globalTime * 7.5))
+                            : 1f;
+                    float sz = mm.arrows.size.asFloat() * pulseScale;
+                    float cosA = (float) Math.cos(angle);
+                    float sinA = (float) Math.sin(angle);
+                    float ax = screenW * 0.5f + cosA * r;
+                    float ay = screenH * 0.5f + sinA * r;
+
                     int arrCol = switch (mm.arrows.colorMode.getValue()) {
                         case "Радуга" -> AetherPalette.rainbow(globalTime * 0.6f + distT * 0.3f);
-                        case "Дистанция" -> AetherPalette.lerpArgb(0xFFEF4444, 0xFF38BDF8, distT);
+                        case "По дистанции", "Дистанция" -> isFriend
+                                ? mm.arrows.friendColor.getValue()
+                                : AetherPalette.lerpArgb(0xFFEF4444, 0xFF38BDF8, distT);
+                        case "Статика" -> isFriend ? mm.arrows.friendColor.getValue() : mm.arrows.color.getValue();
+                        case "Команда / Друзья" -> isFriend ? mm.arrows.friendColor.getValue() : mm.arrows.color.getValue();
                         case "Тема" -> palette.primary;
                         default -> entityCol;
                     };
 
                     String aStyle = mm.arrows.arrowStyle.getValue();
-                    if ("Светящийся".equals(aStyle)) {
-                        Render2D.drawCircle(vg, ax, ay, sz * 1.35f, AetherPalette.withAlpha(arrCol, 55));
+                    if ("Свечение".equals(aStyle) || "Светящийся".equals(aStyle)) {
+                        Render2D.drawCircle(vg, ax, ay, sz * 1.45f, AetherPalette.withAlpha(arrCol, 48));
                     }
                     NanoVG.nvgSave(vg);
                     NanoVG.nvgTranslate(vg, ax, ay);
@@ -764,25 +873,29 @@ public final class VisualRenderer {
                     if ("Шеврон".equals(aStyle)) {
                         Render2D.drawLine(vg, -sz * 0.65f, sz * 0.45f, 0f, -sz * 0.55f, 2.0f, AetherPalette.withAlpha(arrCol, 235));
                         Render2D.drawLine(vg, 0f, -sz * 0.55f, sz * 0.65f, sz * 0.45f, 2.0f, AetherPalette.withAlpha(arrCol, 235));
-                    } else if ("Точка в кольце".equals(aStyle)) {
-                        Render2D.drawRing(vg, 0f, 0f, sz * 0.6f, 1.5f, AetherPalette.withAlpha(arrCol, 210));
-                        Render2D.drawCircle(vg, 0f, -sz * 0.3f, sz * 0.25f, AetherPalette.withAlpha(arrCol, 245));
+                    } else if ("Точка с кольцом".equals(aStyle) || "Точка в кольце".equals(aStyle)) {
+                        Render2D.drawRing(vg, 0f, 0f, sz * 0.58f, 1.4f, AetherPalette.withAlpha(arrCol, 215));
+                        Render2D.drawCircle(vg, 0f, -sz * 0.30f, sz * 0.24f, AetherPalette.withAlpha(arrCol, 245));
                     } else {
-                        drawFilledArrow(vg, sz, AetherPalette.withAlpha(arrCol, 225));
+                        drawFilledArrow(vg, sz, AetherPalette.withAlpha(arrCol, 228));
                     }
                     NanoVG.nvgRestore(vg);
 
-                    float textY = ay + sz + 5f;
+                    // Radial outward placement for distance label & HP bar so bottom arrows never overlap text
+                    float radialDist = r + sz + 9f;
+                    float lx = screenW * 0.5f + cosA * radialDist;
+                    float ly = screenH * 0.5f + sinA * radialDist;
                     if (mm.arrows.showDistanceText.isEnabled()) {
-                        Render2D.drawTextBold(vg, Math.round(dist) + "m", ax, textY, 8.2f,
-                                AetherPalette.withAlpha(palette.onSurface, 200), NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
-                        textY += 8f;
+                        Render2D.drawTextBold(vg, Math.round(dist) + "m", lx, ly, 8.2f,
+                                AetherPalette.withAlpha(palette.onSurface, 215),
+                                NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+                        ly += 8f;
                     }
                     if (mm.arrows.showHealthBar.isEnabled() && e instanceof LivingEntity le) {
                         float hpRatio = Math.max(0f, Math.min(1f, le.getHealth() / Math.max(1f, le.getMaxHealth())));
                         float bw = 18f;
-                        Render2D.drawRoundedRect(vg, ax - bw * 0.5f, textY, bw, 2.5f, 1.2f, 0x88000000);
-                        Render2D.drawRoundedRect(vg, ax - bw * 0.5f, textY, bw * hpRatio, 2.5f, 1.2f,
+                        Render2D.drawRoundedRect(vg, lx - bw * 0.5f, ly, bw, 2.4f, 1.2f, 0x88000000);
+                        Render2D.drawRoundedRect(vg, lx - bw * 0.5f, ly, bw * hpRatio, 2.4f, 1.2f,
                                 AetherPalette.lerpArgb(0xFFEF4444, 0xFF22C55E, hpRatio));
                     }
                 }
@@ -790,10 +903,12 @@ public final class VisualRenderer {
 
             // 3. 2D ESP
             if (!espOn || distSq > espMaxDistSq) continue;
+            // Avoid duplicate boxes when dedicated ItemEsp is already active
+            boolean allowItemEsp = isItem && mm.esp.items.isEnabled() && !mm.itemEsp.isEnabled();
             boolean allowEsp = (isPlayer && mm.esp.players.isEnabled())
                     || (isHostile && mm.esp.hostiles.isEnabled())
                     || (isPassive && mm.esp.passives.isEnabled())
-                    || (isItem && mm.esp.items.isEnabled());
+                    || allowItemEsp;
             if (!allowEsp) continue;
 
             if (!mm.esp.throughWalls.isEnabled() && !canSee) continue;
@@ -803,8 +918,7 @@ public final class VisualRenderer {
                 drawCol = isFriend ? 0xFF229E74 : (isPlayer ? 0xFF9E86E8 : (isHostile ? 0xFFC95361 : 0xFF589E7E));
             }
 
-            Box bb = e.getBoundingBox().offset(ox, oy, oz).expand(0.06, 0.08, 0.06);
-            if (!wts.projectBox(bb, boxRect, ptScratch)) continue;
+            if (!boxProjected) continue;
 
             float bx = boxRect[0];
             float by = boxRect[1];
@@ -818,27 +932,25 @@ public final class VisualRenderer {
 
             String style = mm.esp.boxStyle.getValue();
             if ("Стекло".equals(style)) {
-                // Liquid Glass box: soft inner wash + glow rim + crisp outline
-                Render2D.drawGlowBox(vg, bx, by, bw, bh, 4f, 2.6f, AetherPalette.withAlpha(drawCol, 60));
-                Render2D.drawRoundedRect(vg, bx, by, bw, bh, 4f, AetherPalette.withAlpha(drawCol, 26));
-                Render2D.drawRoundedOutline(vg, bx, by, bw, bh, 4f, 1.35f, AetherPalette.withAlpha(drawCol, 225));
-                // Top specular highlight for a glass reflection feel
-                Render2D.drawRoundedRect(vg, bx + 1.5f, by + 1.5f, bw - 3f, Math.min(6f, bh * 0.16f), 3f,
-                        AetherPalette.withAlpha(0xFFFFFFFF, 26));
+                // Clean glass box: subtle wash + single crisp hairline border + gentle top sheen
+                Render2D.drawRoundedRect(vg, bx, by, bw, bh, 4f, AetherPalette.withAlpha(drawCol, 22));
+                Render2D.drawRoundedOutline(vg, bx, by, bw, bh, 4f, 1.15f, AetherPalette.withAlpha(drawCol, 220));
+                Render2D.drawRoundedRect(vg, bx + 1.5f, by + 1.5f, bw - 3f, Math.min(5f, bh * 0.14f), 2.5f,
+                        AetherPalette.withAlpha(0xFFFFFFFF, 20));
             } else if ("Рамка".equals(style)) {
-                Render2D.drawRoundedOutline(vg, bx, by, bw, bh, 2.5f, 1.35f, AetherPalette.withAlpha(drawCol, 230));
+                Render2D.drawRoundedOutline(vg, bx, by, bw, bh, 2.5f, 1.25f, AetherPalette.withAlpha(drawCol, 230));
             } else if ("Точки".equals(style)) {
-                float dotR = 2.4f;
+                float dotR = 2.2f;
                 Render2D.drawCircle(vg, bx, by, dotR, drawCol);
                 Render2D.drawCircle(vg, bx + bw, by, dotR, drawCol);
                 Render2D.drawCircle(vg, bx, by + bh, dotR, drawCol);
                 Render2D.drawCircle(vg, bx + bw, by + bh, dotR, drawCol);
             } else if ("Скобка".equals(style)) {
                 float bracketLen = Math.max(4f, Math.min(12f, Math.min(bw, bh) * 0.28f));
-                Render2D.drawBracketRect(vg, bx, by, bw, bh, bracketLen, 1.6f, AetherPalette.withAlpha(drawCol, 240));
+                Render2D.drawBracketRect(vg, bx, by, bw, bh, bracketLen, 1.5f, AetherPalette.withAlpha(drawCol, 235));
             } else {
                 float cornerLen = Math.max(4f, Math.min(12f, Math.min(bw, bh) * 0.28f));
-                Render2D.drawCornerRect(vg, bx, by, bw, bh, cornerLen, 1.6f, AetherPalette.withAlpha(drawCol, 240));
+                Render2D.drawCornerRect(vg, bx, by, bw, bh, cornerLen, 1.5f, AetherPalette.withAlpha(drawCol, 235));
             }
 
             if (mm.esp.healthBar.isEnabled() && e instanceof LivingEntity living) {
@@ -858,7 +970,7 @@ public final class VisualRenderer {
                 }
             }
 
-            if (isPlayer && e instanceof net.minecraft.entity.player.PlayerEntity pe) {
+            if (isPlayer && e instanceof PlayerEntity pe) {
                 float itemY = by + bh + 4f;
                 if (mm.esp.showHeldItem.isEnabled()) {
                     ItemStack mainStack = pe.getMainHandStack();
@@ -866,25 +978,35 @@ public final class VisualRenderer {
                         String itemName = mainStack.getName().getString();
                         int count = mainStack.getCount();
                         String itemText = count > 1 ? itemName + " x" + count : itemName;
-                        Render2D.drawTextBold(vg, itemText, bx + bw * 0.5f, itemY, 8.0f, 0xFFE2E8F0, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_TOP);
-                        itemY += 10f;
+                        float iconSz = 11f;
+                        float textW = Render2D.measureTextBold(vg, itemText, 7.8f);
+                        float totalW = iconSz + 3f + textW;
+                        float startX = bx + bw * 0.5f - totalW * 0.5f;
+                        engine.textures().drawItemIcon(engine, mc, mainStack, startX, itemY - 1f, iconSz, palette);
+                        Render2D.drawTextBold(vg, itemText, startX + iconSz + 3f, itemY + 4.5f, 7.8f, 0xFFE2E8F0,
+                                NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
                     }
                 }
                 if (mm.esp.showArmor.isEnabled()) {
                     float armX = bx + bw + 4f;
                     float armY = by;
-                    net.minecraft.entity.EquipmentSlot[] eqSlots = {
-                            net.minecraft.entity.EquipmentSlot.HEAD,
-                            net.minecraft.entity.EquipmentSlot.CHEST,
-                            net.minecraft.entity.EquipmentSlot.LEGS,
-                            net.minecraft.entity.EquipmentSlot.FEET
+                    EquipmentSlot[] eqSlots = {
+                            EquipmentSlot.HEAD,
+                            EquipmentSlot.CHEST,
+                            EquipmentSlot.LEGS,
+                            EquipmentSlot.FEET
                     };
-                    for (net.minecraft.entity.EquipmentSlot eq : eqSlots) {
+                    for (EquipmentSlot eq : eqSlots) {
                         ItemStack armStack = pe.getEquippedStack(eq);
                         if (!armStack.isEmpty()) {
-                            String aName = armStack.getName().getString();
-                            Render2D.drawTextBold(vg, aName, armX, armY, 7.0f, 0xFF94A3B8, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_TOP);
-                            armY += 8.5f;
+                            engine.textures().drawItemIcon(engine, mc, armStack, armX, armY, 12f, palette);
+                            if (armStack.isDamageable() && armStack.getMaxDamage() > 0) {
+                                float dur = Math.max(0f, Math.min(1f, 1f - (float) armStack.getDamage() / armStack.getMaxDamage()));
+                                int dCol = dur > 0.5f ? 0xFF34D399 : (dur > 0.25f ? 0xFFF59E0B : 0xFFEF4444);
+                                Render2D.drawRoundedRect(vg, armX, armY + 12f, 12f, 1.5f, 0.7f, 0x88000000);
+                                Render2D.drawRoundedRect(vg, armX, armY + 12f, 12f * dur, 1.5f, 0.7f, dCol);
+                            }
+                            armY += 15f;
                         }
                     }
                 }
@@ -905,21 +1027,24 @@ public final class VisualRenderer {
                 float tw = Render2D.measureTextBold(vg, tag, 9.0f) + 10f;
                 float tx = bx + bw * 0.5f - tw * 0.5f;
                 float ty = by - 16f;
-                int bgCol = isFriend ? 0xD0064E3B : AetherPalette.withAlpha(palette.surface, 175);
+                int bgCol = isFriend ? 0xD0064E3B : AetherPalette.withAlpha(palette.surface, 185);
                 Render2D.drawRoundedRect(vg, tx, ty, tw, 13f, 4.5f, bgCol);
+                Render2D.drawRoundedOutline(vg, tx, ty, tw, 13f, 4.5f, 0.75f,
+                        isFriend ? 0x5534D399 : AetherPalette.withAlpha(palette.outline, 100));
                 Render2D.drawTextBold(vg, tag, bx + bw * 0.5f, ty + 6.5f, 9.0f,
-                        isFriend ? (isFriendHurt ? 0xFFFF5252 : 0xFF34D399) : palette.onSurface, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+                        isFriend ? (isFriendHurt ? 0xFFFF5252 : 0xFF34D399) : palette.onSurface,
+                        NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
             }
 
             if (isFriendHurt) {
-                Render2D.drawGlowBox(vg, bx - 3f, by - 3f, bw + 6f, bh + 6f, 4f, 14f, 0x88FF1744);
-                Render2D.drawRoundedOutline(vg, bx - 1.5f, by - 1.5f, bw + 3f, bh + 3f, 3.5f, 1.8f, 0xFFFF1744);
-                String alert = "⚠ ТИМЕЙТ АТАКОВАН!";
-                float aw = Render2D.measureTextBold(vg, alert, 8.5f) + 10f;
+                Render2D.drawRoundedOutline(vg, bx - 1.5f, by - 1.5f, bw + 3f, bh + 3f, 3.5f, 1.6f, 0xFFFF3B5C);
+                String alert = I18n.tr("ТИМЕЙТ В БОЮ", "ALLY IN COMBAT");
+                float aw = Render2D.measureTextBold(vg, alert, 8.2f) + 12f;
                 float ax = bx + bw * 0.5f - aw * 0.5f;
                 float ay = by - (mm.esp.nametags.isEnabled() ? 32f : 16f);
-                Render2D.drawRoundedRect(vg, ax, ay, aw, 13f, 4f, 0xEECC1133);
-                Render2D.drawTextBold(vg, alert, bx + bw * 0.5f, ay + 6.5f, 8.5f, 0xFFFFFFFF, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+                Render2D.drawRoundedRect(vg, ax, ay, aw, 13f, 4f, 0xE6B91C1C);
+                Render2D.drawTextBold(vg, alert, bx + bw * 0.5f, ay + 6.5f, 8.2f, 0xFFFFFFFF,
+                        NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
             }
         }
     }
@@ -1210,6 +1335,9 @@ public final class VisualRenderer {
             jc.maxRadius = mm.jumpCircles.maxRadius.asFloat();
             jumpCircles.add(jc);
             if (jumpCircles.size() > 16) jumpCirclePool.release(jumpCircles.remove(0));
+            if (mm.jumpCircles.soundEffect.isEnabled()) {
+                SoundEngine.get().playJumpRipple(mc, mm.jumpCircles.soundVolume.asFloat());
+            }
         } else if (!wasOnGround && onGround && mm.jumpCircles.landingRipple.isEnabled() && prevYVelocity < -0.12) {
             JumpCircle jc = jumpCirclePool.acquire();
             jc.x = mc.player.getX();
@@ -1220,12 +1348,17 @@ public final class VisualRenderer {
             jc.maxRadius = mm.jumpCircles.maxRadius.asFloat() * 1.25f;
             jumpCircles.add(jc);
             if (jumpCircles.size() > 16) jumpCirclePool.release(jumpCircles.remove(0));
+            if (mm.jumpCircles.soundEffect.isEnabled()) {
+                SoundEngine.get().playJumpRipple(mc, mm.jumpCircles.soundVolume.asFloat() * 0.7f);
+            }
         }
         wasOnGround = onGround;
         prevYVelocity = vy;
 
         String style = mm.jumpCircles.style.getValue();
-        int baseCol = palette.resolvePalette(mm.jumpCircles.palette.getValue(), mm.jumpCircles.color.getValue(), globalTime, 1.0f);
+        String palName = mm.jumpCircles.palette.getValue();
+        int baseCol = palette.resolvePalette(palName, mm.jumpCircles.color.getValue(), mm.jumpCircles.secondaryColor.getValue(), globalTime, 1.0f);
+        int secCol = palette.resolveSecondaryPalette(palName, mm.jumpCircles.color.getValue(), mm.jumpCircles.secondaryColor.getValue(), globalTime, 1.0f);
         float th = mm.jumpCircles.thickness.asFloat();
         boolean glow = mm.jumpCircles.glow.isEnabled();
 
@@ -1239,10 +1372,17 @@ public final class VisualRenderer {
                 continue;
             }
             float p = c.age / c.maxAge;
-            float baseR = c.maxRadius * (0.22f + 0.78f * (1f - (1f - p) * (1f - p)));
+            float ease = 1f - (1f - p) * (1f - p);
+            float baseR = c.maxRadius * (0.20f + 0.80f * ease);
             int alpha = Math.round((1f - p) * 230f);
-            int segs = 30;
+            int segs = "Шестигранник".equals(style) ? 6 : ("Звезда / Всплеск".equals(style) ? 16 : 32);
             int ringsCount = Math.max(1, mm.jumpCircles.ringsCount.getValue().intValue());
+            if ("Двойное кольцо".equals(style)) {
+                ringsCount = Math.max(2, ringsCount);
+            }
+            double spinOff = ("Шлейф рун".equals(style) || "Целестиал".equals(style) || "Шестигранник".equals(style))
+                    ? (c.age * 1.1) : 0.0;
+
             for (int ring = 0; ring < ringsCount; ring++) {
                 float r = baseR * (1f - ring * 0.22f);
                 if (r <= 0.05f) continue;
@@ -1250,33 +1390,39 @@ public final class VisualRenderer {
                 boolean hasPrev = false;
                 float px = 0f, py = 0f;
                 for (int i = 0; i <= segs; i++) {
-                    double a = i * Math.PI * 2.0 / segs;
-                    if (wts.project(c.x + Math.cos(a) * r, c.y, c.z + Math.sin(a) * r, ptScratch)) {
+                    double a = spinOff * (ring % 2 == 0 ? 1.0 : -1.0) + i * Math.PI * 2.0 / segs;
+                    float segR = r;
+                    if ("Звезда / Всплеск".equals(style)) {
+                        segR = r * (i % 2 == 0 ? 1.12f : 0.72f);
+                    }
+                    double wx = c.x + Math.cos(a) * segR;
+                    double wz = c.z + Math.sin(a) * segR;
+                    if (wts.project(wx, c.y, wz, ptScratch)) {
                         if (hasPrev) {
-                            int col = "Тема".equals(mm.jumpCircles.palette.getValue())
-                                    ? AetherPalette.lerpArgb(palette.primary, palette.tertiary, (float) i / segs)
-                                    : baseCol;
-                            if ("Целестиал".equals(style)) {
-                                int celCol = AetherPalette.lerpArgb(0xFF818CF8, 0xFF38BDF8, (float) i / segs);
-                                if (glow) {
-                                    Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 2.8f, AetherPalette.withAlpha(celCol, Math.round(ringAlpha * 0.40f)));
-                                }
-                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * (1f - p * 0.3f), AetherPalette.withAlpha(celCol, ringAlpha));
-                            } else if ("Стекло".equals(style)) {
+                            int col = AetherPalette.lerpArgb(baseCol, secCol, (float) i / segs);
+                            if ("Стекло".equals(style)) {
                                 Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * (1f - p * 0.3f), AetherPalette.withAlpha(col, ringAlpha));
-                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 2.4f, AetherPalette.withAlpha(0xFFFFFFFF, Math.round(ringAlpha * 0.22f)));
-                            } else if ("Импульс".equals(style)) {
-                                float pulseTh = th * (1.2f + 0.8f * (float) Math.sin(p * Math.PI));
+                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 2.0f, AetherPalette.withAlpha(0xFFFFFFFF, Math.round(ringAlpha * 0.20f)));
+                            } else if ("Импульс".equals(style) || "Шоковая волна".equals(style)) {
+                                float pulseTh = th * (1.2f + 1.1f * (float) Math.sin(p * Math.PI));
+                                if (glow) {
+                                    Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], pulseTh * 2.4f, AetherPalette.withAlpha(col, Math.round(ringAlpha * 0.28f)));
+                                }
                                 Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], pulseTh, AetherPalette.withAlpha(col, ringAlpha));
                             } else if ("Сетка".equals(style)) {
                                 if (i % 2 == 0) {
                                     Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th, AetherPalette.withAlpha(col, ringAlpha));
                                 }
-                            } else { // "Неон"
-                                if (glow) {
-                                    Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 2.6f, AetherPalette.withAlpha(col, Math.round(ringAlpha * 0.35f)));
+                            } else if ("Шлейф рун".equals(style)) {
+                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 0.9f, AetherPalette.withAlpha(col, ringAlpha));
+                                if (i % 4 == 0) {
+                                    Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], 2.2f, AetherPalette.withAlpha(secCol, ringAlpha));
                                 }
-                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * (1f - p * 0.35f), AetherPalette.withAlpha(col, ringAlpha));
+                            } else {
+                                if (glow) {
+                                    Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 2.5f, AetherPalette.withAlpha(col, Math.round(ringAlpha * 0.34f)));
+                                }
+                                Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * (1f - p * 0.32f), AetherPalette.withAlpha(col, ringAlpha));
                             }
                         }
                         px = ptScratch[0];
@@ -1287,51 +1433,104 @@ public final class VisualRenderer {
                     }
                 }
             }
+
+            // Clean geometric inner accent for Celestial (no tacky brand lettering)
+            if ("Целестиал".equals(style)) {
+                float rInner = baseR * 0.62f;
+                int innerTicks = 8;
+                for (int k = 0; k < innerTicks; k++) {
+                    double la = spinOff + k * Math.PI * 2.0 / innerTicks;
+                    if (wts.project(c.x + Math.cos(la) * rInner, c.y, c.z + Math.sin(la) * rInner, ptScratch)
+                            && wts.project(c.x + Math.cos(la) * baseR, c.y, c.z + Math.sin(la) * baseR, ptScratch2)) {
+                        Render2D.drawLine(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1],
+                                Math.max(1f, th * 0.55f), AetherPalette.withAlpha(secCol, Math.round(alpha * 0.55f)));
+                    }
+                }
+            }
+
             if (mm.jumpCircles.burstParticles.isEnabled()) {
                 int bCount = Math.max(4, mm.jumpCircles.burstCount.getValue().intValue());
                 for (int b = 0; b < bCount; b++) {
                     double ba = (b * Math.PI * 2.0 / bCount) + p * 0.8;
                     double by = c.y + Math.sin(p * Math.PI) * 0.35;
                     if (wts.project(c.x + Math.cos(ba) * baseR * 1.05, by, c.z + Math.sin(ba) * baseR * 1.05, ptScratch)) {
-                        Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], 2.0f * (1f - p * 0.5f), AetherPalette.withAlpha(baseCol, alpha));
+                        int bCol = b % 2 == 0 ? baseCol : secCol;
+                        Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], 2.0f * (1f - p * 0.5f), AetherPalette.withAlpha(bCol, alpha));
                     }
                 }
             }
+        }
+    }
 
-            // Celestial Inner Ring and AETHER Lettering
-            if ("Целестиал".equals(style)) {
-                float rInner = baseR * 0.65f;
-                boolean hasPrev = false;
-                float px = 0f, py = 0f;
-                for (int i = 0; i <= segs; i++) {
-                    double a = i * Math.PI * 2.0 / segs;
-                    if (wts.project(c.x + Math.cos(a) * rInner, c.y, c.z + Math.sin(a) * rInner, ptScratch)) {
-                        if (hasPrev) {
-                            int innerCol = AetherPalette.lerpArgb(0xFF38BDF8, 0xFF818CF8, (float) i / segs);
-                            Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], th * 0.75f, AetherPalette.withAlpha(innerCol, Math.round(alpha * 0.75f)));
-                        }
-                        px = ptScratch[0];
-                        py = ptScratch[1];
-                        hasPrev = true;
-                    } else {
-                        hasPrev = false;
+    private void renderTotemRings(long vg, float dt) {
+        Iterator<TotemRing> it = totemRings.iterator();
+        while (it.hasNext()) {
+            TotemRing r = it.next();
+            r.age += dt;
+            if (r.age >= r.maxAge) {
+                it.remove();
+                continue;
+            }
+            float p = r.age / r.maxAge;
+            float ease = 1f - (1f - p) * (1f - p);
+            float rad = r.maxRadius * (0.18f + 0.82f * ease);
+            int alpha = Math.round((1f - p) * 240f);
+            int segs = 32;
+            boolean hasPrev = false;
+            float px = 0f, py = 0f;
+            for (int i = 0; i <= segs; i++) {
+                double a = i * Math.PI * 2.0 / segs;
+                if (wts.project(r.x + Math.cos(a) * rad, r.y + 0.08 + p * 0.35, r.z + Math.sin(a) * rad, ptScratch)) {
+                    if (hasPrev) {
+                        Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], 5.0f * (1f - p * 0.4f),
+                                AetherPalette.withAlpha(r.color, Math.round(alpha * 0.32f)));
+                        Render2D.drawLine(vg, px, py, ptScratch[0], ptScratch[1], 2.2f,
+                                AetherPalette.withAlpha(r.color, alpha));
                     }
+                    px = ptScratch[0];
+                    py = ptScratch[1];
+                    hasPrev = true;
+                } else {
+                    hasPrev = false;
                 }
+            }
+        }
+    }
 
-                // Glowing expanding AETHER letters along the arc
-                String[] letters = {"A", "E", "T", "H", "E", "R"};
-                float rMid = baseR * 0.825f;
-                double rotOffset = globalTime * 0.5 + c.age * 0.8;
-                for (int k = 0; k < 6; k++) {
-                    double la = rotOffset + (k * Math.PI * 2.0 / 6.0);
-                    if (wts.project(c.x + Math.cos(la) * rMid, c.y + 0.02, c.z + Math.sin(la) * rMid, ptScratch)) {
-                        float lsz = Math.max(7f, Math.min(12.5f, 9.5f * (1f - p * 0.25f)));
-                        Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], 2.0f, AetherPalette.withAlpha(0xFF38BDF8, Math.round(alpha * 0.8f)));
-                        Render2D.drawTextBold(vg, letters[k], ptScratch[0], ptScratch[1], lsz,
-                                AetherPalette.withAlpha(0xFFE0E7FF, Math.round(alpha * 0.95f)),
-                                NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
-                    }
-                }
+    private void renderSprintParticles(MinecraftClient mc, ModuleManager mm, long vg, float dt) {
+        if (mc.player.isSprinting() && mc.player.isOnGround() && rng.nextFloat() < dt * 28f) {
+            HitSpark sp = hitSparkPool.acquire();
+            sp.x = mc.player.getX() + (rng.nextDouble() - 0.5) * 0.38;
+            sp.y = mc.player.getY() + 0.06;
+            sp.z = mc.player.getZ() + (rng.nextDouble() - 0.5) * 0.38;
+            sp.vx = (rng.nextDouble() - 0.5) * 0.65;
+            sp.vy = 0.35 + rng.nextDouble() * 0.55;
+            sp.vz = (rng.nextDouble() - 0.5) * 0.65;
+            sp.age = 0f;
+            sp.maxAge = 0.36f;
+            sprintSparks.add(sp);
+            while (sprintSparks.size() > 64) {
+                hitSparkPool.release(sprintSparks.remove(0));
+            }
+        }
+        int pCol = mm.autoSprint.particleColor.getValue();
+        Iterator<HitSpark> it = sprintSparks.iterator();
+        while (it.hasNext()) {
+            HitSpark s = it.next();
+            s.age += dt;
+            if (s.age >= s.maxAge) {
+                it.remove();
+                hitSparkPool.release(s);
+                continue;
+            }
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+            s.z += s.vz * dt;
+            s.vy -= 1.8 * dt;
+            if (wts.project(s.x, s.y, s.z, ptScratch)) {
+                float alpha = 1f - (s.age / s.maxAge);
+                Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], 2.2f * alpha + 0.6f,
+                        AetherPalette.withAlpha(pCol, Math.round(alpha * 200f)));
             }
         }
     }
@@ -1364,51 +1563,94 @@ public final class VisualRenderer {
         if (trailPoints.size() < 2) return;
         float w = mm.trails.width.asFloat();
         String style = mm.trails.style.getValue();
-        int baseCol = palette.resolvePalette(mm.trails.palette.getValue(), mm.trails.color.getValue(), globalTime, 1.0f);
+        String palName = mm.trails.palette.getValue();
+        int baseCol = palette.resolvePalette(palName, mm.trails.color.getValue(), mm.trails.secondaryColor.getValue(), globalTime, 1.0f);
+        int secCol = palette.resolveSecondaryPalette(palName, mm.trails.color.getValue(), mm.trails.secondaryColor.getValue(), globalTime, 1.0f);
         boolean glow = mm.trails.glow.isEnabled();
+        boolean interp = mm.trails.interpolate.isEnabled();
         int idx = 0;
         int total = trailPoints.size();
         boolean hasPrev = false;
-        boolean interp = mm.trails.interpolate.isEnabled();
         float px = 0f, py = 0f;
+        float ppx = 0f, ppy = 0f;
+        boolean hasPrev2 = false;
+
         for (TrailPoint tp : trailPoints) {
             float t = (float) idx / Math.max(1, total - 1);
             if (wts.project(tp.x, tp.y, tp.z, ptScratch)) {
-                int col = "Тема".equals(mm.trails.palette.getValue())
-                        ? AetherPalette.lerpArgb(palette.tertiary, palette.primary, t)
-                        : baseCol;
+                int col = AetherPalette.lerpArgb(secCol, baseCol, t);
                 int alpha = Math.round(t * 235f);
+                float nx = ptScratch[0];
+                float ny = ptScratch[1];
                 if (hasPrev) {
-                    float nx = ptScratch[0];
-                    float ny = ptScratch[1];
-                    if (interp) {
-                        float mx = (px + nx) * 0.5f;
-                        float my = (py + ny) * 0.5f;
-                        Render2D.drawCircle(vg, mx, my, Math.max(1f, w * 0.35f), AetherPalette.withAlpha(col, Math.round(alpha * 0.65f)));
-                    }
-                    if ("Лента".equals(style)) {
-                        Render2D.drawTaperedLine(vg, px, py, nx, ny,
-                                w * (0.35f + 0.65f * t), w * (0.35f + 0.65f * Math.max(0f, t - 1f / Math.max(1, total - 1))),
-                                AetherPalette.withAlpha(col, alpha), AetherPalette.withAlpha(col, Math.round(alpha * 0.25f)));
-                    } else if ("Неон".equals(style)) {
-                        if (glow) {
-                            Render2D.drawLine(vg, px, py, nx, ny, w * 2.5f, AetherPalette.withAlpha(col, Math.round(alpha * 0.35f)));
-                        }
-                        Render2D.drawLine(vg, px, py, nx, ny, w * (0.4f + 0.6f * t), AetherPalette.withAlpha(col, alpha));
-                    } else if ("Точки".equals(style)) {
-                        Render2D.drawCircle(vg, nx, ny, w * 0.75f, AetherPalette.withAlpha(col, alpha));
-                    } else { // "Стекло"
-                        Render2D.drawLine(vg, px, py, nx, ny, w * (0.4f + 0.6f * t), AetherPalette.withAlpha(col, alpha));
-                        Render2D.drawLine(vg, px, py, nx, ny, w * 0.5f, AetherPalette.withAlpha(0xFFFFFFFF, Math.round(alpha * 0.35f)));
+                    if (interp && hasPrev2) {
+                        // Quadratic Bezier midpoint smoothing through (ppx,ppy) -> (px,py) -> (nx,ny)
+                        float m1x = (ppx + px) * 0.5f;
+                        float m1y = (ppy + py) * 0.5f;
+                        float m2x = (px + nx) * 0.5f;
+                        float m2y = (py + ny) * 0.5f;
+                        drawTrailSegment(vg, style, m1x, m1y, m2x, m2y, w, t, total, col, secCol, alpha, glow, idx);
+                    } else {
+                        drawTrailSegment(vg, style, px, py, nx, ny, w, t, total, col, secCol, alpha, glow, idx);
                     }
                 }
-                px = ptScratch[0];
-                py = ptScratch[1];
+                ppx = px;
+                ppy = py;
+                hasPrev2 = hasPrev;
+                px = nx;
+                py = ny;
                 hasPrev = true;
             } else {
                 hasPrev = false;
+                hasPrev2 = false;
             }
             idx++;
+        }
+    }
+
+    private void drawTrailSegment(
+            long vg, String style, float x0, float y0, float x1, float y1,
+            float w, float t, int total, int col, int secCol, int alpha, boolean glow, int idx
+    ) {
+        float wCur = w * (0.35f + 0.65f * t);
+        float wPrev = w * (0.35f + 0.65f * Math.max(0f, t - 1f / Math.max(1, total - 1)));
+        switch (style) {
+            case "Лента" -> Render2D.drawTaperedLine(vg, x0, y0, x1, y1, wCur, wPrev,
+                    AetherPalette.withAlpha(col, alpha), AetherPalette.withAlpha(col, Math.round(alpha * 0.25f)));
+            case "Двойная лента" -> {
+                Render2D.drawLine(vg, x0, y0 - 2.5f, x1, y1 - 2.5f, wCur * 0.65f, AetherPalette.withAlpha(col, alpha));
+                Render2D.drawLine(vg, x0, y0 + 2.5f, x1, y1 + 2.5f, wCur * 0.65f, AetherPalette.withAlpha(secCol, alpha));
+            }
+            case "Квантовый след" -> {
+                if (glow) Render2D.drawLine(vg, x0, y0, x1, y1, wCur * 2.2f, AetherPalette.withAlpha(col, Math.round(alpha * 0.28f)));
+                if (idx % 2 == 0) {
+                    Render2D.drawLine(vg, x0, y0, x1, y1, wCur, AetherPalette.withAlpha(col, alpha));
+                } else {
+                    Render2D.drawCircle(vg, x1, y1, wCur * 0.65f, AetherPalette.withAlpha(secCol, alpha));
+                }
+            }
+            case "Электрическая дуга" -> {
+                float jitter = (float) Math.sin(idx * 2.7 + globalTime * 14.0) * (2.5f + w * 0.5f);
+                float mx = (x0 + x1) * 0.5f + jitter;
+                float my = (y0 + y1) * 0.5f - jitter * 0.6f;
+                if (glow) {
+                    Render2D.drawLine(vg, x0, y0, mx, my, wCur * 2.0f, AetherPalette.withAlpha(col, Math.round(alpha * 0.30f)));
+                    Render2D.drawLine(vg, mx, my, x1, y1, wCur * 2.0f, AetherPalette.withAlpha(col, Math.round(alpha * 0.30f)));
+                }
+                Render2D.drawLine(vg, x0, y0, mx, my, Math.max(1f, wCur * 0.6f), AetherPalette.withAlpha(0xFFFFFFFF, alpha));
+                Render2D.drawLine(vg, mx, my, x1, y1, Math.max(1f, wCur * 0.6f), AetherPalette.withAlpha(col, alpha));
+            }
+            case "Неон" -> {
+                if (glow) {
+                    Render2D.drawLine(vg, x0, y0, x1, y1, w * 2.4f, AetherPalette.withAlpha(col, Math.round(alpha * 0.35f)));
+                }
+                Render2D.drawLine(vg, x0, y0, x1, y1, wCur, AetherPalette.withAlpha(col, alpha));
+            }
+            case "Точки" -> Render2D.drawCircle(vg, x1, y1, w * 0.7f, AetherPalette.withAlpha(col, alpha));
+            default -> { // "Стекло"
+                Render2D.drawLine(vg, x0, y0, x1, y1, wCur, AetherPalette.withAlpha(col, alpha));
+                Render2D.drawLine(vg, x0, y0, x1, y1, w * 0.45f, AetherPalette.withAlpha(0xFFFFFFFF, Math.round(alpha * 0.32f)));
+            }
         }
     }
 
@@ -1522,7 +1764,8 @@ public final class VisualRenderer {
         boolean onTarget = mm.crosshair.targetHighlight.isEnabled()
                 && mc.crosshairTarget instanceof EntityHitResult hit
                 && hit.getEntity() instanceof LivingEntity;
-        int themeCol = palette.resolvePalette(mm.crosshair.palette.getValue(), mm.crosshair.color.getValue(), globalTime, 1.0f);
+        int themeCol = palette.resolvePalette(mm.crosshair.palette.getValue(), mm.crosshair.color.getValue(),
+                globalTime, mm.crosshair.rainbowSpeed.asFloat());
         int targetCol = mm.crosshair.targetColor.getValue();
         int col = onTarget ? targetCol : themeCol;
         int accent = onTarget ? targetCol : palette.primary;
@@ -1535,17 +1778,18 @@ public final class VisualRenderer {
         float outW = outline ? mm.crosshair.outlineWidth.asFloat() : 0f;
         int outCol = 0xEE000000;
 
-        // Dynamic movement spread
-        if (mm.crosshair.dynamicSpread.isEnabled() && mc.player != null) {
+        boolean isDynamicStyle = "Динамик".equals(style);
+        // Dynamic movement spread (always subtle in "Динамик" style, or when dynamicSpread is enabled)
+        if ((isDynamicStyle || mm.crosshair.dynamicSpread.isEnabled()) && mc.player != null) {
             double spd = Math.hypot(mc.player.getX() - mc.player.lastRenderX, mc.player.getZ() - mc.player.lastRenderZ);
-            g += (float) Math.min(10.0, spd * 22.0);
+            g += (float) Math.min(10.0, spd * (isDynamicStyle ? 26.0 : 20.0));
         }
 
         // Attack recoil expansion
-        if (mm.crosshair.zoomOnAttack.isEnabled() && mc.player != null) {
+        if ((isDynamicStyle || mm.crosshair.zoomOnAttack.isEnabled()) && mc.player != null) {
             float cooldownProg = mc.player.getAttackCooldownProgress(0f);
             if (cooldownProg < 0.99f) {
-                g += (1f - cooldownProg) * 6.5f;
+                g += (1f - cooldownProg) * (isDynamicStyle ? 7.5f : 5.5f);
             }
         }
 
@@ -1675,6 +1919,38 @@ public final class VisualRenderer {
         }
     }
 
+    private void renderAmbienceOverlays(ModuleManager mm, long vg, float screenW, float screenH) {
+        if (mm.ambience.customLightmap.isEnabled()) {
+            int toneCol = switch (mm.ambience.lightmapTone.getValue()) {
+                case "Теплый / Закатный" -> 0x16FF9E57;
+                case "Киберпанк" -> 0x188B5CF6;
+                case "Сепия" -> 0x1CC89B62;
+                case "Черно-белый" -> 0x1E1A1D24;
+                default -> 0x144F8CFF; // "Холодный / Лунный"
+            };
+            Render2D.drawRoundedRect(vg, 0f, 0f, screenW, screenH, 0f, toneCol);
+        }
+        if (mm.ambience.customFog.isEnabled()) {
+            float dens = Math.max(0.2f, Math.min(3.0f, mm.ambience.fogDistance.asFloat()));
+            int mistA = Math.min(58, Math.round(dens * 16f));
+            int topMist = AetherPalette.withAlpha(mm.ambience.fogColor.getValue(), mistA);
+            int botMist = AetherPalette.withAlpha(mm.ambience.fogColor.getValue(), Math.round(mistA * 0.35f));
+            Render2D.drawRoundedGradient(vg, 0f, 0f, screenW, screenH * 0.45f, 0f, topMist, botMist, true);
+        }
+        if (mm.ambience.vignette.isEnabled()) {
+            drawEdgeVignette(vg, screenW, screenH,
+                    AetherPalette.withAlpha(mm.ambience.vignetteColor.getValue(),
+                            Math.round(mm.ambience.vignetteAlpha.asFloat() * 220f)));
+        }
+    }
+
+    private void renderZoomVignette(ModuleManager mm, long vg, float screenW, float screenH) {
+        float prog = mm.zoom.getZoomBlend();
+        if (prog <= 0.02f) return;
+        int alpha = Math.min(185, Math.round(prog * 155f));
+        drawEdgeVignette(vg, screenW, screenH, AetherPalette.withAlpha(0xFF040508, alpha));
+    }
+
     private void renderDamageVignette(MinecraftClient mc, ModuleManager mm, long vg, float dt, float screenW, float screenH) {
         float hp = mc.player.getHealth();
         if (prevPlayerHealth >= 0f && hp < prevPlayerHealth - 0.1f && mm.damageVignette.onHit.isEnabled()) {
@@ -1688,16 +1964,17 @@ public final class VisualRenderer {
         if (mm.damageVignette.lowHp.isEnabled() && hp < threshold) {
             float pulse = 0.55f + 0.45f * (float) Math.sin(globalTime * mm.damageVignette.pulseSpeed.asFloat() * 2.2);
             lowRatio = (threshold - hp) / Math.max(1f, threshold) * pulse;
-            if (mm.damageVignette.heartbeatSound.isEnabled() && pulse > 0.96f && (System.currentTimeMillis() - hitmarkerTimeMs) > 650L) {
-                hitmarkerTimeMs = System.currentTimeMillis();
-                dev.aetherclient.client.audio.SoundEngine.get().playClick(mc, false, 0.25f);
+            long now = System.currentTimeMillis();
+            if (mm.damageVignette.heartbeatSound.isEnabled() && pulse > 0.94f && (now - heartbeatTimerMs) > 780L) {
+                heartbeatTimerMs = now;
+                SoundEngine.get().playHeartbeat(mc, 0.38f);
             }
         }
 
         boolean friendHurt = false;
-        if (mc.world != null && dev.aetherclient.client.friend.FriendsManager.get() != null) {
+        if (mc.world != null && FriendsManager.get() != null) {
             for (PlayerEntity pl : mc.world.getPlayers()) {
-                if (pl != mc.player && dev.aetherclient.client.friend.FriendsManager.get().isFriend(pl.getName().getString()) && pl.hurtTime > 0) {
+                if (pl != mc.player && FriendsManager.get().isFriend(pl.getName().getString()) && pl.hurtTime > 0) {
                     friendHurt = true;
                     break;
                 }
@@ -1705,14 +1982,14 @@ public final class VisualRenderer {
         }
 
         float strength = Math.max(damageFlash, lowRatio);
-        if (friendHurt) strength = Math.max(strength, 0.5f);
+        if (friendHurt) strength = Math.max(strength, 0.45f);
         strength *= mm.damageVignette.intensity.asFloat();
         if (strength > 0.02f) {
             int baseCol = friendHurt && damageFlash < 0.2f
                     ? 0xFFFF1744
                     : (lowRatio > damageFlash ? mm.damageVignette.lowHpColor.getValue() : mm.damageVignette.hitColor.getValue());
             float modeMul = switch (mm.damageVignette.blendMode.getValue()) {
-                case "Кровь", "Неон" -> 190f;
+                case "Кровавый", "Кровь", "Неон" -> 195f;
                 case "Кинематографичный" -> 125f;
                 default -> 155f;
             };
@@ -1720,15 +1997,17 @@ public final class VisualRenderer {
         }
     }
 
-    private void renderAmbientParticles(MinecraftClient mc, ModuleManager mm, long vg, AetherPalette palette, float screenW, float screenH, float dt, boolean weatherSnow) {
+    private void renderAmbientParticles(MinecraftClient mc, ModuleManager mm, long vg, AetherPalette palette, float screenW, float screenH, float dt) {
         if (mc.player == null || !wts.isValid()) return;
-        int targetCount = weatherSnow
-                ? Math.max(20, Math.round(160f * mm.weather.snowDensity.asFloat()))
-                : Math.max(6, (int) Math.round(mm.particles.count.getValue()));
+        int targetCount = Math.max(6, (int) Math.round(mm.particles.count.getValue()));
         String style = mm.particles.style.getValue();
-        float spd = weatherSnow ? 1.2f : mm.particles.speed.asFloat();
-        boolean isSnow = weatherSnow || "Снег".equals(style);
-        boolean isBokeh = !weatherSnow && "Боке".equals(style);
+        float spd = mm.particles.speed.asFloat();
+        float cfgSize = mm.particles.size.asFloat();
+        boolean isSnow = "Снег".equals(style);
+        boolean isBokeh = "Боке".equals(style);
+        boolean isSakura = "Сакура".equals(style);
+        boolean isRising = "Угли".equals(style) || "Пузыри".equals(style) || "Светлячки".equals(style);
+        boolean glow = mm.particles.glow.isEnabled();
 
         while (ambientParticles.size() < targetCount) {
             AmbientParticle p = particlePool.acquire();
@@ -1736,9 +2015,9 @@ public final class VisualRenderer {
             p.y = mc.player.getY() + rng.nextFloat() * 8.0 - 1.0;
             p.z = mc.player.getZ() + (rng.nextFloat() - 0.5f) * 26.0;
             p.vx = (rng.nextFloat() - 0.5f) * 0.9f;
-            p.vy = isSnow ? -(0.9f + rng.nextFloat() * 1.4f) : (0.4f + rng.nextFloat() * 0.8f);
+            p.vy = isRising ? (0.35f + rng.nextFloat() * 0.7f) : -(0.65f + rng.nextFloat() * 1.1f);
             p.vz = (rng.nextFloat() - 0.5f) * 0.9f;
-            p.size = 1.8f + rng.nextFloat() * 3.2f;
+            p.size = 0.65f + rng.nextFloat() * 0.75f;
             p.phase = rng.nextFloat() * 6.28f;
             ambientParticles.add(p);
         }
@@ -1746,9 +2025,10 @@ public final class VisualRenderer {
             particlePool.release(ambientParticles.remove(ambientParticles.size() - 1));
         }
 
-        float wind = weatherSnow ? 0f : mm.particles.windForce.asFloat();
+        float wind = mm.particles.windForce.asFloat();
         boolean randCols = !isSnow && mm.particles.randomColors.isEnabled();
-        boolean worldSp = weatherSnow || mm.particles.worldSpace.isEnabled();
+        boolean worldSp = mm.particles.worldSpace.isEnabled();
+        int customCol = mm.particles.color.getValue();
 
         for (AmbientParticle p : ambientParticles) {
             p.phase += dt * 1.6f;
@@ -1761,31 +2041,87 @@ public final class VisualRenderer {
             double dz = p.z - mc.player.getZ();
             if (Math.abs(dx) > 16.0 || Math.abs(dz) > 16.0 || dy > 9.0 || dy < -3.0) {
                 p.x = mc.player.getX() + (rng.nextFloat() - 0.5f) * 26.0;
-                p.y = mc.player.getY() + (isSnow ? 8.5 : -1.0) + rng.nextFloat() * 2.0;
+                p.y = mc.player.getY() + (isRising ? -1.0 : 8.5) + rng.nextFloat() * 2.0;
                 p.z = mc.player.getZ() + (rng.nextFloat() - 0.5f) * 26.0;
             }
 
-            boolean visible = worldSp
-                    ? wts.project(p.x, p.y, p.z, ptScratch)
-                    : true;
-            if (visible) {
-                float px = worldSp ? ptScratch[0] : (float) (((p.phase * 73.0 + p.x * 19.0) % screenW + screenW) % screenW);
-                float py = worldSp ? ptScratch[1] : (float) (((p.phase * 41.0 + p.y * 23.0) % screenH + screenH) % screenH);
-                float depth = worldSp ? Math.max(0.8f, ptScratch[2]) : 2.0f;
-                float screenSz = Math.max(1.2f, Math.min(24f, p.size * 10f / depth));
-                float pulse = 0.55f + 0.45f * (float) Math.sin(p.phase * 1.3f);
-                int baseCol = isSnow
-                        ? 0xFFFFFFFF
-                        : (randCols
-                            ? AetherPalette.rainbow(p.phase * 0.2f)
-                            : AetherPalette.lerpArgb(palette.primary, palette.tertiary, 0.5f + 0.5f * (float) Math.sin(p.phase)));
-                if (isBokeh) {
-                    Render2D.drawCircle(vg, px, py, screenSz * 2.5f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 36f)));
-                    Render2D.drawRing(vg, px, py, screenSz * 2.5f, 0.9f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 68f)));
-                } else {
-                    Render2D.drawCircle(vg, px, py, screenSz * 1.6f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 42f)));
-                    Render2D.drawCircle(vg, px, py, screenSz, AetherPalette.withAlpha(baseCol, Math.round(pulse * 200f)));
+            boolean visible = !worldSp || wts.project(p.x, p.y, p.z, ptScratch);
+            if (!visible) continue;
+
+            float px = worldSp ? ptScratch[0] : (float) (((p.phase * 73.0 + p.x * 19.0) % screenW + screenW) % screenW);
+            float py = worldSp ? ptScratch[1] : (float) (((p.phase * 41.0 + p.y * 23.0) % screenH + screenH) % screenH);
+            float depth = worldSp ? Math.max(0.8f, ptScratch[2]) : 2.2f;
+            float screenSz = Math.max(1.2f, Math.min(22f, p.size * cfgSize * 2.4f / depth));
+            float pulse = 0.55f + 0.45f * (float) Math.sin(p.phase * 1.3f);
+            int baseCol = isSnow ? 0xFFFFFFFF
+                    : (isSakura ? 0xFFFF8FAB
+                    : ("Угли".equals(style) ? AetherPalette.lerpArgb(0xFFFF4500, 0xFFFFD166, pulse)
+                    : (randCols ? AetherPalette.rainbow(p.phase * 0.2f) : customCol)));
+
+            if (isBokeh) {
+                Render2D.drawCircle(vg, px, py, screenSz * 2.3f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 32f)));
+                Render2D.drawRing(vg, px, py, screenSz * 2.3f, 0.9f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 65f)));
+            } else if ("Звёздная пыль".equals(style)) {
+                if (glow) Render2D.drawCircle(vg, px, py, screenSz * 1.9f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 44f)));
+                Render2D.drawLine(vg, px - screenSz, py, px + screenSz, py, 1.1f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 220f)));
+                Render2D.drawLine(vg, px, py - screenSz, px, py + screenSz, 1.1f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 220f)));
+            } else if ("Электричество".equals(style)) {
+                float jx = (float) Math.sin(p.phase * 6.0) * screenSz;
+                float jy = (float) Math.cos(p.phase * 6.0) * screenSz;
+                if (glow) Render2D.drawLine(vg, px - jx, py - jy, px + jx, py + jy, 2.8f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 55f)));
+                Render2D.drawLine(vg, px - jx, py - jy, px + jx, py + jy, 1.2f, AetherPalette.withAlpha(0xFFFFFFFF, Math.round(pulse * 230f)));
+            } else if ("Пузыри".equals(style)) {
+                Render2D.drawRing(vg, px, py, screenSz, 1.1f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 195f)));
+                Render2D.drawCircle(vg, px - screenSz * 0.3f, py - screenSz * 0.3f, screenSz * 0.22f, AetherPalette.withAlpha(0xFFFFFFFF, Math.round(pulse * 190f)));
+            } else if (isSakura) {
+                float cos = (float) Math.cos(p.phase) * screenSz;
+                float sin = (float) Math.sin(p.phase) * screenSz * 0.5f;
+                Render2D.drawLine(vg, px - cos, py - sin, px + cos, py + sin, Math.max(1.5f, screenSz * 0.65f), AetherPalette.withAlpha(baseCol, Math.round(pulse * 215f)));
+            } else {
+                if (glow) {
+                    Render2D.drawCircle(vg, px, py, screenSz * 1.7f, AetherPalette.withAlpha(baseCol, Math.round(pulse * 42f)));
                 }
+                Render2D.drawCircle(vg, px, py, screenSz, AetherPalette.withAlpha(baseCol, Math.round(pulse * 205f)));
+            }
+        }
+    }
+
+    private void renderWeatherSnow(MinecraftClient mc, ModuleManager mm, long vg, float dt) {
+        if (mc.player == null || !wts.isValid()) return;
+        int targetCount = Math.max(20, Math.round(150f * mm.weather.snowDensity.asFloat()));
+        while (snowParticles.size() < targetCount) {
+            AmbientParticle p = particlePool.acquire();
+            p.x = mc.player.getX() + (rng.nextFloat() - 0.5f) * 28.0;
+            p.y = mc.player.getY() + rng.nextFloat() * 10.0 - 1.0;
+            p.z = mc.player.getZ() + (rng.nextFloat() - 0.5f) * 28.0;
+            p.vx = (rng.nextFloat() - 0.5f) * 0.6f;
+            p.vy = -(0.9f + rng.nextFloat() * 1.2f);
+            p.vz = (rng.nextFloat() - 0.5f) * 0.6f;
+            p.size = 1.6f + rng.nextFloat() * 2.2f;
+            p.phase = rng.nextFloat() * 6.28f;
+            snowParticles.add(p);
+        }
+        while (snowParticles.size() > targetCount) {
+            particlePool.release(snowParticles.remove(snowParticles.size() - 1));
+        }
+
+        for (AmbientParticle p : snowParticles) {
+            p.phase += dt * 1.5f;
+            p.x += (p.vx + Math.sin(p.phase) * 0.25) * dt;
+            p.y += p.vy * dt;
+            p.z += (p.vz + Math.cos(p.phase) * 0.25) * dt;
+            double dx = p.x - mc.player.getX();
+            double dy = p.y - mc.player.getY();
+            double dz = p.z - mc.player.getZ();
+            if (Math.abs(dx) > 16.0 || Math.abs(dz) > 16.0 || dy < -3.0 || dy > 11.0) {
+                p.x = mc.player.getX() + (rng.nextFloat() - 0.5f) * 28.0;
+                p.y = mc.player.getY() + 9.0 + rng.nextFloat() * 2.0;
+                p.z = mc.player.getZ() + (rng.nextFloat() - 0.5f) * 28.0;
+            }
+            if (wts.project(p.x, p.y, p.z, ptScratch)) {
+                float depth = Math.max(0.8f, ptScratch[2]);
+                float sz = Math.max(1.1f, Math.min(8f, p.size * 7.5f / depth));
+                Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], sz, 0xCCFFFFFF);
             }
         }
     }
@@ -2022,8 +2358,9 @@ public final class VisualRenderer {
         String shape = mm.chams.shape.getValue();
         float thickness = mm.chams.thickness.asFloat();
         int fillAlpha = Math.round(mm.chams.opacity.asFloat() * 255f);
+        boolean espActive = mm.esp.isEnabled();
         for (Entity e : mc.world.getEntities()) {
-            if (e == mc.player || !e.isAlive()) continue;
+            if (e == mc.player || !e.isAlive() || mm.freecam.isDummy(e)) continue;
             boolean isPlayer = e instanceof PlayerEntity;
             boolean isHostile = e instanceof HostileEntity;
             boolean isPassive = e instanceof PassiveEntity;
@@ -2055,22 +2392,50 @@ public final class VisualRenderer {
             float bw = Math.max(8f, boxRect[2] - bx);
             float bh = Math.max(12f, boxRect[3] - by);
 
-            // Fresnel-like depth treatment: farther entities get a softer fill and
-            // a brighter rim, simulating view-angle rim lighting.
             float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
             float depthT = Math.min(1f, dist / Math.max(1f, mm.chams.maxDistance.asFloat()));
             float fillA = fillAlpha * (1f - 0.45f * depthT);
-            float rimA = 200f + 55f * depthT;
+            float rimA = 195f + 50f * depthT;
 
-            if (fillA > 1f) {
-                Render2D.drawRoundedRect(vg, bx, by, bw, bh, 4f, AetherPalette.withAlpha(drawCol, Math.round(fillA)));
+            switch (shape) {
+                case "Силуэт" -> {
+                    // Clean translucent capsule silhouette without boxy outer border
+                    float rad = Math.min(bw * 0.42f, 12f);
+                    Render2D.drawRoundedGradient(vg, bx, by, bw, bh, rad,
+                            AetherPalette.withAlpha(drawCol, Math.round(fillA * 1.15f)),
+                            AetherPalette.withAlpha(drawCol, Math.round(fillA * 0.55f)), true);
+                    if (!espActive) {
+                        Render2D.drawRoundedOutline(vg, bx, by, bw, bh, rad, Math.max(1f, thickness * 0.85f),
+                                AetherPalette.withAlpha(drawCol, Math.round(rimA * 0.85f)));
+                    }
+                }
+                case "Свечение" -> {
+                    if (fillA > 1f) {
+                        Render2D.drawRoundedRect(vg, bx, by, bw, bh, 4f, AetherPalette.withAlpha(drawCol, Math.round(fillA * 0.75f)));
+                    }
+                    Render2D.drawGlowBox(vg, bx, by, bw, bh, 4f, thickness * 1.25f, AetherPalette.withAlpha(drawCol, Math.round(rimA)));
+                }
+                case "Стекло" -> {
+                    if (fillA > 1f) {
+                        Render2D.drawRoundedGradient(vg, bx, by, bw, bh, 4f,
+                                AetherPalette.withAlpha(drawCol, Math.round(fillA)),
+                                AetherPalette.withAlpha(drawCol, Math.round(fillA * 0.45f)), true);
+                    }
+                    Render2D.drawRoundedRect(vg, bx + 1.5f, by + 1.5f, bw - 3f, Math.min(5f, bh * 0.14f), 2.5f,
+                            AetherPalette.withAlpha(0xFFFFFFFF, Math.round(24f * (1f - depthT * 0.4f))));
+                    if (!espActive) {
+                        Render2D.drawRoundedOutline(vg, bx, by, bw, bh, 4f, thickness, AetherPalette.withAlpha(drawCol, Math.round(rimA)));
+                    }
+                }
+                default -> { // "Коробка", "Углы", "Скобка"
+                    if (fillA > 1f) {
+                        Render2D.drawRoundedRect(vg, bx, by, bw, bh, 3f, AetherPalette.withAlpha(drawCol, Math.round(fillA)));
+                    }
+                    if (!espActive) {
+                        drawShapeOutline(vg, shape, bx, by, bw, bh, thickness, AetherPalette.withAlpha(drawCol, Math.round(rimA)));
+                    }
+                }
             }
-            // Soft glow halo behind the rim
-            Render2D.drawGlowBox(vg, bx, by, bw, bh, 4f, thickness * 1.6f, AetherPalette.withAlpha(drawCol, Math.round(42f * (1f - depthT * 0.5f))));
-            drawShapeOutline(vg, shape, bx, by, bw, bh, thickness, AetherPalette.withAlpha(drawCol, Math.round(rimA)));
-            // Specular top edge
-            Render2D.drawRoundedRect(vg, bx + 1.5f, by + 1.5f, bw - 3f, Math.min(5f, bh * 0.12f), 2.5f,
-                    AetherPalette.withAlpha(0xFFFFFFFF, Math.round(22f * (1f - depthT * 0.4f))));
         }
     }
 
@@ -2101,7 +2466,7 @@ public final class VisualRenderer {
         if (breadcrumbPoints.size() < 2) return;
         int col = palette.resolvePalette(mm.breadcrumbs.palette.getValue(), mm.breadcrumbs.color.getValue(), globalTime, mm.breadcrumbs.colorSpeed.asFloat());
         float w = mm.breadcrumbs.width.asFloat();
-        boolean ribbon = "Лента".equals(mm.breadcrumbs.style.getValue());
+        String style = mm.breadcrumbs.style.getValue();
         int idx = 0;
         int total = breadcrumbPoints.size();
         boolean prev = false;
@@ -2110,19 +2475,40 @@ public final class VisualRenderer {
         for (BreadcrumbPoint b : breadcrumbPoints) {
             float t = (float) idx / Math.max(1, total - 1);
             if (wts.project(b.x, b.y, b.z, ptScratch)) {
-                int a = Math.round((1f - t * 0.55f) * 230f);
-                if (ribbon) {
-                    if (prev) {
-                        // Liquid-glass ribbon: tapered core + soft under-glow
-                        float wHead = w * (0.4f + 0.6f * t);
-                        float wTail = w * (0.4f + 0.6f * Math.max(0f, t - 1f / Math.max(1, total - 1)));
-                        Render2D.drawTaperedLine(vg, px0, py0, ptScratch[0], ptScratch[1], wHead, wTail,
-                                AetherPalette.withAlpha(col, a), AetherPalette.withAlpha(col, Math.round(a * 0.22f)));
+                int a = Math.round((0.35f + 0.65f * t) * 225f);
+                switch (style) {
+                    case "Неоновый шлейф" -> {
+                        if (prev) {
+                            Render2D.drawLine(vg, px0, py0, ptScratch[0], ptScratch[1], w * 2.4f, AetherPalette.withAlpha(col, Math.round(a * 0.28f)));
+                            Render2D.drawLine(vg, px0, py0, ptScratch[0], ptScratch[1], w * 0.85f, AetherPalette.withAlpha(col, a));
+                        }
                     }
-                } else {
-                    float r = w * (0.7f + 0.8f * t);
-                    Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], r * 2.1f, AetherPalette.withAlpha(col, Math.round(a * 0.18f)));
-                    Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], r, AetherPalette.withAlpha(col, a));
+                    case "Светящиеся искры" -> {
+                        float r = w * (0.6f + 0.6f * t);
+                        Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], r * 2.0f, AetherPalette.withAlpha(col, Math.round(a * 0.25f)));
+                        Render2D.drawLine(vg, ptScratch[0] - r, ptScratch[1], ptScratch[0] + r, ptScratch[1], 1.1f, AetherPalette.withAlpha(0xFFFFFFFF, a));
+                        Render2D.drawLine(vg, ptScratch[0], ptScratch[1] - r, ptScratch[0], ptScratch[1] + r, 1.1f, AetherPalette.withAlpha(0xFFFFFFFF, a));
+                    }
+                    case "Квантовый след" -> {
+                        if (prev && idx % 2 == 0) {
+                            Render2D.drawLine(vg, px0, py0, ptScratch[0], ptScratch[1], w * 0.9f, AetherPalette.withAlpha(col, a));
+                        } else {
+                            Render2D.drawRing(vg, ptScratch[0], ptScratch[1], w * 0.9f, 1.0f, AetherPalette.withAlpha(col, a));
+                        }
+                    }
+                    case "Точки" -> {
+                        float r = w * (0.65f + 0.65f * t);
+                        Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], r * 1.9f, AetherPalette.withAlpha(col, Math.round(a * 0.18f)));
+                        Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], r, AetherPalette.withAlpha(col, a));
+                    }
+                    default -> { // "Лента"
+                        if (prev) {
+                            float wHead = w * (0.4f + 0.6f * t);
+                            float wTail = w * (0.4f + 0.6f * Math.max(0f, t - 1f / Math.max(1, total - 1)));
+                            Render2D.drawTaperedLine(vg, px0, py0, ptScratch[0], ptScratch[1], wHead, wTail,
+                                    AetherPalette.withAlpha(col, a), AetherPalette.withAlpha(col, Math.round(a * 0.22f)));
+                        }
+                    }
                 }
                 px0 = ptScratch[0];
                 py0 = ptScratch[1];
@@ -2150,10 +2536,21 @@ public final class VisualRenderer {
         boolean isPotion = item == Items.SPLASH_POTION || item == Items.LINGERING_POTION;
         boolean hasProjectile = isBow || isCrossbow || isPearl || isSnowball || isEgg || isTrident || isPotion;
 
+        String typeFilter = mm.projectiles.type.getValue();
+        boolean filterMatch = switch (typeFilter) {
+            case "Лук" -> isBow || isCrossbow;
+            case "Жемчуг" -> isPearl;
+            case "Снежки" -> isSnowball || isEgg;
+            default -> true;
+        };
+
+        // Deduplicate held pearl trajectory when PearlPredict is already rendering it
+        boolean pearlHandledByPredict = isPearl && mm.pearlPredict.isEnabled() && mm.pearlPredict.predictInHand.isEnabled();
+
         int col = palette.resolvePalette(mm.projectiles.palette.getValue(), mm.projectiles.color.getValue(), globalTime, mm.projectiles.colorSpeed.asFloat());
         float thickness = mm.projectiles.thickness.asFloat();
 
-        if (!mm.projectiles.onlyHeld.isEnabled() || hasProjectile) {
+        if (!pearlHandledByPredict && filterMatch && (!mm.projectiles.onlyHeld.isEnabled() || hasProjectile)) {
             double initialSpeed;
             double gravity;
             if (isBow) {
@@ -2274,6 +2671,10 @@ public final class VisualRenderer {
         if (mm.projectiles.trackInFlight.isEnabled()) {
             for (Entity e : mc.world.getEntities()) {
                 if (!(e instanceof ProjectileEntity proj) || !proj.isAlive()) continue;
+                // Avoid double-drawing in-flight Ender Pearls when PearlPredict is active
+                if (proj instanceof EnderPearlEntity && mm.pearlPredict.isEnabled() && mm.pearlPredict.otherPlayers.isEnabled()) {
+                    continue;
+                }
                 Vec3d vel = proj.getVelocity();
                 if (vel.lengthSquared() < 0.01) continue;
 
@@ -2386,10 +2787,9 @@ public final class VisualRenderer {
             boxCornersVis[i] = wts.project(xs[i], ys[i], zs[i], boxCornersScratch[i]);
             if (boxCornersVis[i]) visibleCount++;
         }
-        if (visibleCount < 2) return;
 
         int fillAlpha = (fillCol >>> 24) & 0xFF;
-        if (fillAlpha > 2) {
+        if (fillAlpha > 2 && visibleCount >= 4) {
             for (int[] face : CUBE_FACES) {
                 if (boxCornersVis[face[0]] && boxCornersVis[face[1]] && boxCornersVis[face[2]] && boxCornersVis[face[3]]) {
                     for (int fi = 0; fi < 4; fi++) {
@@ -2406,29 +2806,37 @@ public final class VisualRenderer {
             for (int[] edge : CUBE_EDGES) {
                 int i0 = edge[0];
                 int i1 = edge[1];
+                float x0, y0, x1, y1;
                 if (boxCornersVis[i0] && boxCornersVis[i1]) {
-                    float x0 = boxCornersScratch[i0][0];
-                    float y0 = boxCornersScratch[i0][1];
-                    float x1 = boxCornersScratch[i1][0];
-                    float y1 = boxCornersScratch[i1][1];
-                    if (isCorners) {
-                        float cr = Math.max(0.12f, Math.min(0.48f, cornerRatio));
-                        float mx0 = x0 + (x1 - x0) * cr;
-                        float my0 = y0 + (y1 - y0) * cr;
-                        float mx1 = x1 + (x0 - x1) * cr;
-                        float my1 = y1 + (y0 - y1) * cr;
-                        Render2D.drawLine(vg, x0, y0, mx0, my0, thickness, lineCol);
-                        Render2D.drawLine(vg, x1, y1, mx1, my1, thickness, lineCol);
-                    } else {
-                        Render2D.drawLine(vg, x0, y0, x1, y1, thickness, lineCol);
-                    }
+                    x0 = boxCornersScratch[i0][0];
+                    y0 = boxCornersScratch[i0][1];
+                    x1 = boxCornersScratch[i1][0];
+                    y1 = boxCornersScratch[i1][1];
+                } else if (wts.projectClippedSegment(xs[i0], ys[i0], zs[i0], xs[i1], ys[i1], zs[i1], segScratch)) {
+                    x0 = segScratch[0];
+                    y0 = segScratch[1];
+                    x1 = segScratch[2];
+                    y1 = segScratch[3];
+                } else {
+                    continue;
+                }
+                if (isCorners) {
+                    float cr = Math.max(0.12f, Math.min(0.48f, cornerRatio));
+                    float mx0 = x0 + (x1 - x0) * cr;
+                    float my0 = y0 + (y1 - y0) * cr;
+                    float mx1 = x1 + (x0 - x1) * cr;
+                    float my1 = y1 + (y0 - y1) * cr;
+                    Render2D.drawLine(vg, x0, y0, mx0, my0, thickness, lineCol);
+                    Render2D.drawLine(vg, x1, y1, mx1, my1, thickness, lineCol);
+                } else {
+                    Render2D.drawLine(vg, x0, y0, x1, y1, thickness, lineCol);
                 }
             }
         }
     }
 
     private void renderBlockOverlay(MinecraftClient mc, ModuleManager mm, long vg, AetherPalette palette, float screenW, float screenH, float dt) {
-        net.minecraft.util.hit.HitResult target = mc.crosshairTarget;
+        HitResult target = mc.crosshairTarget;
         boolean hasBlock = target instanceof BlockHitResult hit && !mc.world.getBlockState(hit.getBlockPos()).isAir();
         BlockHitResult blockHit = hasBlock ? (BlockHitResult) target : null;
         BlockPos currentPos = blockHit != null ? blockHit.getBlockPos() : null;
@@ -2440,9 +2848,34 @@ public final class VisualRenderer {
         }
 
         if (hasBlock && canSee) {
-            smoothBlockAlpha = Math.min(1f, smoothBlockAlpha + dt * 6.5f);
-            Box targetBox = new Box(currentPos.getX(), currentPos.getY(), currentPos.getZ(),
-                    currentPos.getX() + 1.0, currentPos.getY() + 1.0, currentPos.getZ() + 1.0);
+            smoothBlockAlpha = Math.min(1f, smoothBlockAlpha + dt * 7.5f);
+            Box targetBox = null;
+            BlockState state = mc.world.getBlockState(currentPos);
+            List<Box> shapes = state.getOutlineShape(mc.world, currentPos).getBoundingBoxes();
+            if (!shapes.isEmpty()) {
+                double minX = Double.POSITIVE_INFINITY;
+                double minY = Double.POSITIVE_INFINITY;
+                double minZ = Double.POSITIVE_INFINITY;
+                double maxX = Double.NEGATIVE_INFINITY;
+                double maxY = Double.NEGATIVE_INFINITY;
+                double maxZ = Double.NEGATIVE_INFINITY;
+                for (Box sb : shapes) {
+                    if (sb.minX < minX) minX = sb.minX;
+                    if (sb.minY < minY) minY = sb.minY;
+                    if (sb.minZ < minZ) minZ = sb.minZ;
+                    if (sb.maxX > maxX) maxX = sb.maxX;
+                    if (sb.maxY > maxY) maxY = sb.maxY;
+                    if (sb.maxZ > maxZ) maxZ = sb.maxZ;
+                }
+                targetBox = new Box(
+                        currentPos.getX() + minX, currentPos.getY() + minY, currentPos.getZ() + minZ,
+                        currentPos.getX() + maxX, currentPos.getY() + maxY, currentPos.getZ() + maxZ
+                );
+            }
+            if (targetBox == null) {
+                targetBox = new Box(currentPos.getX(), currentPos.getY(), currentPos.getZ(),
+                        currentPos.getX() + 1.0, currentPos.getY() + 1.0, currentPos.getZ() + 1.0);
+            }
             double targetCx = (targetBox.minX + targetBox.maxX) * 0.5;
             double targetCy = (targetBox.minY + targetBox.maxY) * 0.5;
             double targetCz = (targetBox.minZ + targetBox.maxZ) * 0.5;
@@ -2468,11 +2901,15 @@ public final class VisualRenderer {
                 smoothBlockD += (targetD - smoothBlockD) * factor;
             }
         } else {
-            smoothBlockAlpha = Math.max(0f, smoothBlockAlpha - dt * 6.5f);
+            smoothBlockAlpha = Math.max(0f, smoothBlockAlpha - dt * 7.5f);
             if (smoothBlockAlpha <= 0.001f) {
                 smoothBlockX = Double.NaN;
             }
         }
+
+        String palName = mm.blockOverlay.palette.getValue();
+        int baseCol = palette.resolvePalette(palName, mm.blockOverlay.color.getValue(), mm.blockOverlay.secondaryColor.getValue(), globalTime, mm.blockOverlay.colorSpeed.asFloat());
+        int secCol = palette.resolveSecondaryPalette(palName, mm.blockOverlay.color.getValue(), mm.blockOverlay.secondaryColor.getValue(), globalTime, mm.blockOverlay.colorSpeed.asFloat());
 
         if (smoothBlockAlpha > 0.01f && !Double.isNaN(smoothBlockX)) {
             double bMinX = smoothBlockX - smoothBlockW * 0.5;
@@ -2482,54 +2919,73 @@ public final class VisualRenderer {
             double bMaxY = smoothBlockY + smoothBlockH * 0.5;
             double bMaxZ = smoothBlockZ + smoothBlockD * 0.5;
 
-            int baseCol = palette.resolvePalette(mm.blockOverlay.palette.getValue(), mm.blockOverlay.color.getValue(), globalTime, mm.blockOverlay.colorSpeed.asFloat());
-            int alphaCol = AetherPalette.withAlpha(baseCol, Math.round(255f * smoothBlockAlpha));
+            String shape = mm.blockOverlay.shape.getValue();
+            int alphaCol = AetherPalette.withAlpha(baseCol, Math.round(240f * smoothBlockAlpha));
             int fillCol = 0;
-            if (mm.blockOverlay.fill.isEnabled()) {
+            if (mm.blockOverlay.fill.isEnabled() || "Заливка + Рамка".equals(shape) || "Голограмма".equals(shape)) {
                 float fillA = mm.blockOverlay.fillAlpha.asFloat() * smoothBlockAlpha;
-                fillCol = AetherPalette.withAlpha(baseCol, Math.round(fillA));
+                fillCol = AetherPalette.withAlpha(
+                        "Голограмма".equals(shape) ? secCol : baseCol,
+                        Math.round(Math.min(180f, fillA))
+                );
             }
 
-            boolean isCorners = "Углы".equals(mm.blockOverlay.shape.getValue());
-            float cornerRatio = mm.blockOverlay.cornerSize.asFloat();
+            boolean isCorners = "Углы".equals(shape) || "Скобка".equals(shape);
+            float cornerRatio = "Скобка".equals(shape) ? 0.22f : mm.blockOverlay.cornerSize.asFloat();
             float thickness = mm.blockOverlay.thickness.asFloat();
 
+            if (mm.blockOverlay.glow.isEnabled() || "Свечение".equals(shape)) {
+                render3DBox(vg, bMinX, bMinY, bMinZ, bMaxX, bMaxY, bMaxZ,
+                        AetherPalette.withAlpha(secCol, Math.round(68f * smoothBlockAlpha)),
+                        thickness * 2.4f, 0, isCorners, cornerRatio);
+            }
             render3DBox(vg, bMinX, bMinY, bMinZ, bMaxX, bMaxY, bMaxZ, alphaCol, thickness, fillCol, isCorners, cornerRatio);
+
+            if ("Голограмма".equals(shape)) {
+                // Animated horizontal scan ring inside the targeted block
+                double scanT = (globalTime * 0.9) % 1.0;
+                double scanY = bMinY + scanT * (bMaxY - bMinY);
+                render3DBox(vg, bMinX, scanY, bMinZ, bMaxX, scanY, bMaxZ,
+                        AetherPalette.withAlpha(secCol, Math.round(220f * smoothBlockAlpha)),
+                        Math.max(1.2f, thickness * 0.9f), 0, false, 0f);
+            }
         }
 
         if (mm.blockOverlay.showBreak.isEnabled()) {
             float progress = readBreakProgress(mc);
-            if (progress > 0.001f) {
-                int baseCol = palette.resolvePalette(mm.blockOverlay.palette.getValue(), mm.blockOverlay.color.getValue(), globalTime, mm.blockOverlay.colorSpeed.asFloat());
+            if (progress > 0.005f) {
                 float rad = mm.blockOverlay.breakRadius.asFloat();
                 String bStyle = mm.blockOverlay.breakStyle.getValue();
-                if ("Полоска".equals(bStyle)) {
+                int progCol = AetherPalette.lerpArgb(baseCol, secCol, progress);
+                if ("Полоса".equals(bStyle) || "Полоска".equals(bStyle)) {
                     float bw = 64f;
                     float bh = 5f;
                     float bx = screenW * 0.5f - bw * 0.5f;
-                    float by = screenH * 0.5f + 22f;
+                    float by = screenH * 0.5f + 18f;
                     Render2D.drawRoundedRect(vg, bx, by, bw, bh, 2.5f, AetherPalette.withAlpha(0xFF000000, 120));
-                    Render2D.drawRoundedRect(vg, bx, by, bw * Math.min(1f, progress), bh, 2.5f, baseCol);
-                } else if ("Текст %".equals(bStyle)) {
-                    Render2D.drawTextBold(vg, Math.round(progress * 100f) + "%", screenW * 0.5f, screenH * 0.5f + 22f, 10.5f,
-                            baseCol, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+                    Render2D.drawRoundedRect(vg, bx, by, bw * Math.min(1f, progress), bh, 2.5f, progCol);
+                } else if ("Всплывающий текст".equals(bStyle) || "Текст %".equals(bStyle)) {
+                    String pct = Math.round(progress * 100f) + "%";
+                    float ty = screenH * 0.5f + 18f;
+                    Render2D.drawTextBold(vg, pct, screenW * 0.5f, ty, 10.5f,
+                            progCol, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
                 } else {
                     if ("Пульсирующий бокс".equals(bStyle) && !Double.isNaN(smoothBlockX)) {
-                        double scale = 0.5 + 0.5 * progress;
+                        double scale = 0.25 + 0.75 * progress;
                         double hw = smoothBlockW * 0.5 * scale;
                         double hh = smoothBlockH * 0.5 * scale;
                         double hd = smoothBlockD * 0.5 * scale;
                         render3DBox(vg, smoothBlockX - hw, smoothBlockY - hh, smoothBlockZ - hd,
                                 smoothBlockX + hw, smoothBlockY + hh, smoothBlockZ + hd,
-                                baseCol, 1.5f, AetherPalette.withAlpha(baseCol, 45), false, 0f);
+                                progCol, 1.5f, AetherPalette.withAlpha(progCol, 45), false, 0f);
                     }
-                    Render2D.drawArc(vg, screenW * 0.5f, screenH * 0.5f, rad, 4.2f,
+                    Render2D.drawArc(vg, screenW * 0.5f, screenH * 0.5f, rad, 3.6f,
                             (float) (-Math.PI * 0.5), (float) (Math.PI * 2.0), AetherPalette.withAlpha(0xFF000000, 90));
-                    Render2D.drawArc(vg, screenW * 0.5f, screenH * 0.5f, rad, 3f,
-                            (float) (-Math.PI * 0.5), (float) (progress * Math.PI * 2.0), baseCol);
+                    Render2D.drawArc(vg, screenW * 0.5f, screenH * 0.5f, rad, 2.6f,
+                            (float) (-Math.PI * 0.5), (float) (progress * Math.PI * 2.0), progCol);
                     float endA = (float) (-Math.PI * 0.5 + progress * Math.PI * 2.0);
                     Render2D.drawCircle(vg, screenW * 0.5f + (float) Math.cos(endA) * rad,
-                            screenH * 0.5f + (float) Math.sin(endA) * rad, 3.4f, baseCol);
+                            screenH * 0.5f + (float) Math.sin(endA) * rad, 2.8f, progCol);
                 }
             }
         }
@@ -2670,7 +3126,7 @@ public final class VisualRenderer {
     }
 
     private void renderHoleEsp(MinecraftClient mc, ModuleManager mm, long vg, AetherPalette palette, float tickDelta) {
-        int r = (int) Math.round(mm.holeEsp.radius.getValue());
+        int r = Math.min(20, (int) Math.round(mm.holeEsp.radius.getValue()));
         BlockPos p = mc.player.getBlockPos();
         BlockPos.Mutable m = new BlockPos.Mutable();
         int col = palette.resolvePalette(mm.holeEsp.palette.getValue(), mm.holeEsp.color.getValue(), globalTime, mm.holeEsp.colorSpeed.asFloat());
@@ -2679,16 +3135,22 @@ public final class VisualRenderer {
         boolean bedrock = mm.holeEsp.bedrockOnly.isEnabled();
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
-                for (int dy = -3; dy <= 1; dy++) {
+                if (dx * dx + dz * dz > r * r) continue;
+                for (int dy = -3; dy <= 2; dy++) {
                     int bx = p.getX() + dx;
                     int by = p.getY() + dy;
                     int bz = p.getZ() + dz;
                     if (!isSafeHole(mc, m, bx, by, bz, bedrock)) continue;
-                    if (!mm.holeEsp.throughWalls.isEnabled() && !canSeePos(mc, bx + 1.0, by + 1.5, bz + 1.0)) continue;
-                    int lineCol = AetherPalette.withAlpha(col, 220);
-                    int fillCol = AetherPalette.withAlpha(col, 36);
-                    boolean isCorners = "Углы".equals(shape);
-                    render3DBox(vg, bx, by, bz, bx + 1.0, by + 1.0, bz + 1.0, lineCol, thickness, fillCol, isCorners, 0.35f);
+                    if (!mm.holeEsp.throughWalls.isEnabled() && !canSeePos(mc, bx + 0.5, by + 0.6, bz + 0.5)) continue;
+                    int lineCol = AetherPalette.withAlpha(col, 225);
+                    int fillCol = AetherPalette.withAlpha(col, 38);
+                    boolean isCorners = "Углы".equals(shape) || "Скобка".equals(shape);
+                    float cornerRatio = "Скобка".equals(shape) ? 0.22f : 0.35f;
+                    if ("Свечение".equals(shape)) {
+                        render3DBox(vg, bx, by, bz, bx + 1.0, by + 0.9, bz + 1.0,
+                                AetherPalette.withAlpha(col, 65), thickness * 2.4f, 0, false, 0f);
+                    }
+                    render3DBox(vg, bx, by, bz, bx + 1.0, by + 0.9, bz + 1.0, lineCol, thickness, fillCol, isCorners, cornerRatio);
                 }
             }
         }
@@ -2729,21 +3191,31 @@ public final class VisualRenderer {
     }
 
     private boolean isSafeHole(MinecraftClient mc, BlockPos.Mutable m, int x, int y, int z, boolean bedrockOnly) {
-        for (int dx = 0; dx <= 1; dx++) {
-            for (int dz = 0; dz <= 1; dz++) {
-                m.set(x + dx, y, z + dz);
-                BlockState floor = mc.world.getBlockState(m);
-                boolean solid = bedrockOnly
-                        ? (floor.getBlock() == Blocks.BEDROCK || floor.getBlock() == Blocks.OBSIDIAN)
-                        : floor.isFullCube(mc.world, m);
-                if (!solid) return false;
-                for (int dy = 1; dy <= 2; dy++) {
-                    m.set(x + dx, y + dy, z + dz);
-                    if (!mc.world.getBlockState(m).isAir()) return false;
-                }
-            }
-        }
-        return true;
+        // Interior must have 2 air blocks for a player to stand in
+        m.set(x, y, z);
+        if (!mc.world.getBlockState(m).isAir()) return false;
+        m.set(x, y + 1, z);
+        if (!mc.world.getBlockState(m).isAir()) return false;
+
+        // Solid blast-resistant floor underneath
+        m.set(x, y - 1, z);
+        if (!isHoleWallBlock(mc.world.getBlockState(m), bedrockOnly)) return false;
+
+        // All 4 horizontal walls must be bedrock (or bedrock/obsidian)
+        m.set(x + 1, y, z);
+        if (!isHoleWallBlock(mc.world.getBlockState(m), bedrockOnly)) return false;
+        m.set(x - 1, y, z);
+        if (!isHoleWallBlock(mc.world.getBlockState(m), bedrockOnly)) return false;
+        m.set(x, y, z + 1);
+        if (!isHoleWallBlock(mc.world.getBlockState(m), bedrockOnly)) return false;
+        m.set(x, y, z - 1);
+        return isHoleWallBlock(mc.world.getBlockState(m), bedrockOnly);
+    }
+
+    private static boolean isHoleWallBlock(BlockState state, boolean bedrockOnly) {
+        var b = state.getBlock();
+        if (b == Blocks.BEDROCK) return true;
+        return !bedrockOnly && (b == Blocks.OBSIDIAN || b == Blocks.CRYING_OBSIDIAN || b == Blocks.NETHERITE_BLOCK);
     }
 
     private void renderHitTints(MinecraftClient mc, ModuleManager mm, long vg, AetherPalette palette, float tickDelta) {
@@ -2822,6 +3294,8 @@ public final class VisualRenderer {
             case "Корона" -> renderCrown(vg, headX, headY, headZ, headYaw, pitch, size, spin, col, secCol, alpha, glow);
             case "Кошачьи ушки" -> renderCatEars(vg, headX, headY, headZ, headYaw, pitch, size, col, secCol, alpha);
             case "Маска / Бандана" -> renderMask(vg, headX, headY, headZ, headYaw, pitch, size, col, alpha);
+            default -> {
+            }
         }
 
         // 2. Body / Back Slot (Sticks to bodyYaw)
@@ -3103,6 +3577,34 @@ public final class VisualRenderer {
         int membraneMidFill = AetherPalette.withAlpha(secCol, Math.round(alpha * 0.60f));
         int boneCol = glow ? 0xFFFFFFFF : secCol;
 
+        if (fairy) {
+            int upperFill = AetherPalette.withAlpha(col, Math.round(alpha * 0.42f));
+            int lowerFill = AetherPalette.withAlpha(secCol, Math.round(alpha * 0.36f));
+            for (int side = -1; side <= 1; side += 2) {
+                double rX = side * 0.10 * size, rY = 0.04 * size, rZ = -0.18 * size;
+                double u1X = side * 0.72 * size, u1Y = 0.56 * size, u1Z = -0.28 * size + flapZ * 1.1;
+                double u2X = side * 1.15 * size, u2Y = 0.28 * size, u2Z = -0.34 * size + flapZ * 1.5;
+                double midX = side * 0.55 * size, midY = -0.02 * size, midZ = -0.24 * size + flapZ * 0.8;
+                double l1X = side * 0.88 * size, l1Y = -0.34 * size, l1Z = -0.30 * size + flapZ * 1.2;
+                double l2X = side * 0.35 * size, l2Y = -0.42 * size, l2Z = -0.22 * size + flapZ * 0.6;
+                if (projectBody(rX, rY, rZ, cx, cy, cz, bodyYaw, ptScratch)
+                        && projectBody(u1X, u1Y, u1Z, cx, cy, cz, bodyYaw, ptScratch2)
+                        && projectBody(u2X, u2Y, u2Z, cx, cy, cz, bodyYaw, ptScratch3)
+                        && projectBody(midX, midY, midZ, cx, cy, cz, bodyYaw, ptScratch4)) {
+                    Render2D.drawFilledPoly4(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1],
+                            ptScratch3[0], ptScratch3[1], ptScratch4[0], ptScratch4[1], upperFill, boneCol, glow ? 1.6f : 1.0f);
+                }
+                if (projectBody(rX, rY - 0.06 * size, rZ, cx, cy, cz, bodyYaw, ptScratch)
+                        && projectBody(midX, midY, midZ, cx, cy, cz, bodyYaw, ptScratch2)
+                        && projectBody(l1X, l1Y, l1Z, cx, cy, cz, bodyYaw, ptScratch3)
+                        && projectBody(l2X, l2Y, l2Z, cx, cy, cz, bodyYaw, ptScratch4)) {
+                    Render2D.drawFilledPoly4(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1],
+                            ptScratch3[0], ptScratch3[1], ptScratch4[0], ptScratch4[1], lowerFill, col, glow ? 1.4f : 0.9f);
+                }
+            }
+            return;
+        }
+
         for (int side = -1; side <= 1; side += 2) {
             // Wing root at shoulder blades
             double rX = side * 0.12 * size, rY = 0.05 * size, rZ = -0.18 * size;
@@ -3254,18 +3756,53 @@ public final class VisualRenderer {
         for (int side = -1; side <= 1; side += 2) {
             double ax = side * 0.38 * size;
             double bw = 0.09 * size;
-
-            if (projectBody(ax - bw, armY, 0, cx, cy, cz, bodyYaw, ptScratch)
-                    && projectBody(ax + bw, armY, 0, cx, cy, cz, bodyYaw, ptScratch2)
-                    && projectBody(ax + bw, armY - 0.10 * size, 0, cx, cy, cz, bodyYaw, ptScratch3)
-                    && projectBody(ax - bw, armY - 0.10 * size, 0, cx, cy, cz, bodyYaw, ptScratch4)) {
-                Render2D.drawFilledPoly4(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1],
-                        ptScratch3[0], ptScratch3[1], ptScratch4[0], ptScratch4[1], bandFill, secCol, 1.4f);
+            if ("Когти".equals(mode)) {
+                double handY = armY - 0.24 * size;
+                for (int c = -1; c <= 1; c++) {
+                    double czOff = c * 0.04 * size;
+                    if (projectBody(ax, handY, czOff, cx, cy, cz, bodyYaw, ptScratch)
+                            && projectBody(ax + side * 0.05 * size, handY - 0.16 * size, czOff + 0.08 * size, cx, cy, cz, bodyYaw, ptScratch2)) {
+                        Render2D.drawLine(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1],
+                                glow ? 2.4f : 1.5f, AetherPalette.withAlpha(secCol, alpha));
+                    }
+                }
+            } else if ("Браслеты".equals(mode)) {
+                double wristY = armY - 0.16 * size;
+                if (projectBody(ax - bw, wristY, 0, cx, cy, cz, bodyYaw, ptScratch)
+                        && projectBody(ax + bw, wristY, 0, cx, cy, cz, bodyYaw, ptScratch2)
+                        && projectBody(ax + bw, wristY - 0.06 * size, 0, cx, cy, cz, bodyYaw, ptScratch3)
+                        && projectBody(ax - bw, wristY - 0.06 * size, 0, cx, cy, cz, bodyYaw, ptScratch4)) {
+                    Render2D.drawFilledPoly4(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1],
+                            ptScratch3[0], ptScratch3[1], ptScratch4[0], ptScratch4[1],
+                            AetherPalette.withAlpha(secCol, Math.round(alpha * 0.85f)), col, glow ? 1.8f : 1.1f);
+                }
+            } else { // "Митенки / Рукава"
+                if (projectBody(ax - bw, armY, 0, cx, cy, cz, bodyYaw, ptScratch)
+                        && projectBody(ax + bw, armY, 0, cx, cy, cz, bodyYaw, ptScratch2)
+                        && projectBody(ax + bw, armY - 0.18 * size, 0, cx, cy, cz, bodyYaw, ptScratch3)
+                        && projectBody(ax - bw, armY - 0.18 * size, 0, cx, cy, cz, bodyYaw, ptScratch4)) {
+                    Render2D.drawFilledPoly4(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1],
+                            ptScratch3[0], ptScratch3[1], ptScratch4[0], ptScratch4[1], bandFill, secCol, 1.4f);
+                }
             }
         }
     }
 
     private void renderLegsCosmetic(long vg, double cx, double cy, double cz, float bodyYaw, float size, int col, int secCol, int alpha, boolean glow, String mode) {
+        if ("Огненная поступь".equals(mode)) {
+            int embers = 8;
+            for (int i = 0; i < embers; i++) {
+                double a = globalTime * 2.8 + i * (Math.PI * 2.0 / embers);
+                double r = 0.28 * size;
+                double fy = -0.58 * size + ((globalTime * 0.9 + i * 0.12) % 0.35) * size;
+                if (projectBody(Math.cos(a) * r, fy, Math.sin(a) * r, cx, cy, cz, bodyYaw, ptScratch)) {
+                    int fCol = AetherPalette.lerpArgb(col, 0xFFFFB703, (i % 3) * 0.35f);
+                    if (glow) Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], 4.2f * size, AetherPalette.withAlpha(fCol, Math.round(alpha * 0.28f)));
+                    Render2D.drawCircle(vg, ptScratch[0], ptScratch[1], 2.1f * size, AetherPalette.withAlpha(fCol, alpha));
+                }
+            }
+            return;
+        }
         double legTopY = -0.40 * size;
         int bandFill = AetherPalette.withAlpha(secCol, Math.round(alpha * 0.80f));
 
@@ -3275,8 +3812,8 @@ public final class VisualRenderer {
 
             if (projectBody(lx - bw, legTopY, 0, cx, cy, cz, bodyYaw, ptScratch)
                     && projectBody(lx + bw, legTopY, 0, cx, cy, cz, bodyYaw, ptScratch2)
-                    && projectBody(lx + bw, legTopY - 0.12 * size, 0, cx, cy, cz, bodyYaw, ptScratch3)
-                    && projectBody(lx - bw, legTopY - 0.12 * size, 0, cx, cy, cz, bodyYaw, ptScratch4)) {
+                    && projectBody(lx + bw, legTopY - 0.16 * size, 0, cx, cy, cz, bodyYaw, ptScratch3)
+                    && projectBody(lx - bw, legTopY - 0.16 * size, 0, cx, cy, cz, bodyYaw, ptScratch4)) {
                 Render2D.drawFilledPoly4(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1],
                         ptScratch3[0], ptScratch3[1], ptScratch4[0], ptScratch4[1], bandFill, col, 1.4f);
             }
@@ -3354,23 +3891,29 @@ public final class VisualRenderer {
         int lineCol = mm.hitboxes.color.getValue();
         float thick = mm.hitboxes.lineWidth.asFloat();
         int fillAlpha = mm.hitboxes.fill.isEnabled() ? Math.round(mm.hitboxes.fillAlpha.asFloat() * 255f) : 0;
-        int fillCol = AetherPalette.withAlpha(lineCol, fillAlpha);
         boolean showEye = mm.hitboxes.eyeVector.isEnabled();
         int eyeCol = mm.hitboxes.eyeColor.getValue();
         boolean invisibleOk = mm.hitboxes.invisible.isEnabled();
         boolean playersOnly = mm.hitboxes.playersOnly.isEnabled();
+        boolean throughWalls = mm.hitboxes.throughWalls.isEnabled();
+        double expand = mm.hitboxes.expand.getValue();
+        String shape = mm.hitboxes.shape.getValue();
 
         for (Entity e : mc.world.getEntities()) {
             if (e == mc.player && mc.options.getPerspective().isFirstPerson()) continue;
-            if (!(e instanceof LivingEntity)) continue;
+            if (!(e instanceof LivingEntity) || mm.freecam.isDummy(e)) continue;
             if (playersOnly && !(e instanceof PlayerEntity)) continue;
             if (e.isInvisible() && !invisibleOk) continue;
+            if (!throughWalls && !canSeeEntity(mc, e)) continue;
 
             Vec3d lerped = e.getLerpedPos(tickDelta);
             double ox = lerped.x - e.getX();
             double oy = lerped.y - e.getY();
             double oz = lerped.z - e.getZ();
             Box bb = e.getBoundingBox().offset(ox, oy, oz);
+            if (expand > 0.001) {
+                bb = bb.expand(expand);
+            }
 
             int boxCol = lineCol;
             if (mm.hitboxes.healthColor.isEnabled() && e instanceof LivingEntity le) {
@@ -3378,7 +3921,30 @@ public final class VisualRenderer {
                 boxCol = AetherPalette.lerpArgb(0xFFEF4444, 0xFF22C55E, hpRatio);
             }
             int boxFill = AetherPalette.withAlpha(boxCol, fillAlpha);
-            render3DBox(vg, bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ, boxCol, thick, boxFill, false, 0f);
+
+            if ("Цилиндр".equals(shape)) {
+                double cx = (bb.minX + bb.maxX) * 0.5;
+                double cz = (bb.minZ + bb.maxZ) * 0.5;
+                float r = (float) ((bb.maxX - bb.minX) * 0.5);
+                drawHolographicGroundDisc(vg, cx, bb.minY, cz, r, thick, boxCol, false, 0);
+                drawHolographicGroundDisc(vg, cx, bb.maxY, cz, r, thick, boxCol, false, 0);
+                for (int k = 0; k < 4; k++) {
+                    double a = k * Math.PI * 0.5;
+                    double rx = cx + Math.cos(a) * r;
+                    double rz = cz + Math.sin(a) * r;
+                    if (wts.projectClippedSegment(rx, bb.minY, rz, rx, bb.maxY, rz, segScratch)) {
+                        Render2D.drawLine(vg, segScratch[0], segScratch[1], segScratch[2], segScratch[3], thick, boxCol);
+                    }
+                }
+            } else {
+                boolean isCorners = "Углы".equals(shape);
+                if ("Свечение".equals(shape)) {
+                    render3DBox(vg, bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ,
+                            AetherPalette.withAlpha(boxCol, 65), thick * 2.4f, 0, false, 0f);
+                }
+                render3DBox(vg, bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ,
+                        boxCol, thick, boxFill, isCorners, 0.28f);
+            }
 
             if (showEye) {
                 Vec3d rot = e.getRotationVector();
@@ -3390,10 +3956,12 @@ public final class VisualRenderer {
                 double targetY = eyeY + rot.y * eyeLen;
                 double targetZ = eyeZ + rot.z * eyeLen;
 
-                if (wts.project(eyeX, eyeY, eyeZ, ptScratch) && wts.project(targetX, targetY, targetZ, ptScratch2)) {
-                    Render2D.drawLine(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1], 1.8f, eyeCol);
-                    Render2D.drawCircle(vg, ptScratch2[0], ptScratch2[1], 2.8f, eyeCol);
-                    Render2D.drawCircle(vg, ptScratch2[0], ptScratch2[1], 1.4f, 0xFFFFFFFF);
+                if (wts.projectClippedSegment(eyeX, eyeY, eyeZ, targetX, targetY, targetZ, segScratch)) {
+                    Render2D.drawLine(vg, segScratch[0], segScratch[1], segScratch[2], segScratch[3], 1.7f, eyeCol);
+                    if (wts.project(targetX, targetY, targetZ, ptScratch2)) {
+                        Render2D.drawCircle(vg, ptScratch2[0], ptScratch2[1], 2.6f, eyeCol);
+                        Render2D.drawCircle(vg, ptScratch2[0], ptScratch2[1], 1.3f, 0xFFFFFFFF);
+                    }
                 }
             }
             if (mm.hitboxes.facingAngle.isEnabled()) {
@@ -3416,7 +3984,7 @@ public final class VisualRenderer {
         fd.target = target;
         fd.offsetX = (rng.nextDouble() - 0.5) * 0.35;
         fd.offsetZ = (rng.nextDouble() - 0.5) * 0.35;
-        fd.baseOffsetY = 0.25 + rng.nextDouble() * 0.25;
+        fd.baseOffsetY = target.getHeight() + 0.22 + rng.nextDouble() * 0.16;
         fd.riseY = 0.0;
         fd.lastX = target.getX() + fd.offsetX;
         fd.lastY = target.getY() + fd.baseOffsetY;
@@ -3425,7 +3993,7 @@ public final class VisualRenderer {
         fd.isHeal = isHeal;
         fd.age = 0f;
         fd.maxAge = mm.hpCounter.duration.asFloat();
-        fd.vy = 0.85f + rng.nextFloat() * 0.45f;
+        fd.vy = 0.78f + rng.nextFloat() * 0.35f;
         floatingDamages.add(fd);
         while (floatingDamages.size() > 40) {
             floatingDamagePool.release(floatingDamages.remove(0));
@@ -3433,10 +4001,15 @@ public final class VisualRenderer {
     }
 
     private void updateHpTracking(MinecraftClient mc, ModuleManager mm) {
-        if (mc.world == null) return;
+        if (mc.world == null || mc.player == null) return;
+        boolean firstPerson = mc.options.getPerspective().isFirstPerson();
+        trackedAliveIds.clear();
         for (Entity e : mc.world.getEntities()) {
-            if (!(e instanceof LivingEntity living) || !living.isAlive()) continue;
+            if (!(e instanceof LivingEntity living) || !living.isAlive() || mm.freecam.isDummy(e)) continue;
+            if (e == mc.player && firstPerson) continue;
+            if (e.squaredDistanceTo(mc.player) > 1024.0) continue; // 32m max range
             int id = living.getId();
+            trackedAliveIds.add(id);
             float hp = living.getHealth();
             Float prev = trackedHealth.put(id, hp);
             if (prev != null && Math.abs(hp - prev) > 0.08f) {
@@ -3445,9 +4018,7 @@ public final class VisualRenderer {
                 spawnFloatingDamage(living, Math.abs(diff), isHeal, mm);
             }
         }
-        if (trackedHealth.size() > 256) {
-            trackedHealth.clear();
-        }
+        trackedHealth.keySet().removeIf(id -> !trackedAliveIds.contains(id));
     }
 
     private void renderHpCounter(MinecraftClient mc, ModuleManager mm, long vg, AetherPalette palette, float dt) {
@@ -3510,7 +4081,7 @@ public final class VisualRenderer {
                     color = palette.resolvePalette(palName, customDmgCol, globalTime, 1.0f);
                 }
 
-                float fontSize = 11.0f * scaleMod * (0.85f + 0.15f * pop);
+                float fontSize = Math.max(7.5f, Math.round(10.5f * scaleMod * 2f) * 0.5f);
                 float tw = Render2D.measureTextBold(vg, text, fontSize) + 8f;
                 float th = fontSize + 4f;
 
@@ -3531,73 +4102,21 @@ public final class VisualRenderer {
         Render2D.drawRoundedGradient(vg, 0f, 0f, screenW, screenH, 0f, top, bot, true);
     }
 
-    private void renderCustomSky(MinecraftClient mc, ModuleManager mm, long vg, AetherPalette palette, float screenW, float screenH, float dt) {
-        float opacity = mm.customSky.opacity.asFloat();
-        float auroraSpd = mm.customSky.auroraSpeed.asFloat();
-        float twinkleSpd = mm.customSky.starTwinkleSpeed.asFloat();
-
-        // Custom Sun / Moon stylized disc
-        if (mm.customSky.customSunMoon.isEnabled()) {
-            float sc = mm.customSky.sunMoonScale.asFloat();
-            float sx = screenW * 0.78f;
-            float sy = screenH * 0.18f;
-            float r = 18f * sc;
-            Render2D.drawCircle(vg, sx, sy, r * 2.1f, AetherPalette.withAlpha(palette.primary, Math.round(opacity * 38f)));
-            Render2D.drawCircle(vg, sx, sy, r, AetherPalette.withAlpha(0xFFFEF3C7, Math.round(opacity * 215f)));
-        }
-
-        // Aurora waves
-        if (mm.customSky.auroraWave.isEnabled()) {
-            int waveCol = AetherPalette.withAlpha(0xFF38BDF8, Math.round(opacity * 70f));
-            float midY = screenH * 0.35f;
-            float step = screenW / 24f;
-            float prevX = 0f, prevY = midY;
-            for (int i = 0; i <= 24; i++) {
-                float wx = i * step;
-                float wy = midY + (float) Math.sin(globalTime * 1.5 * auroraSpd + i * 0.35) * (screenH * 0.08f);
-                if (i > 0) {
-                    Render2D.drawLine(vg, prevX, prevY, wx, wy, 4.5f, waveCol);
-                    Render2D.drawLine(vg, prevX, prevY, wx, wy, 1.8f, AetherPalette.withAlpha(0xFF818CF8, Math.round(opacity * 130f)));
-                }
-                prevX = wx;
-                prevY = wy;
-            }
-        }
-
-        // Shimmering stars
-        int starCount = (int) Math.round(mm.customSky.stars.getValue());
-        for (int i = 0; i < starCount; i++) {
-            float hashX = (float) Math.sin(i * 127.1 + 1.0) * 0.5f + 0.5f;
-            float hashY = (float) Math.cos(i * 311.7 + 2.0) * 0.5f + 0.5f;
-            float sx = hashX * screenW;
-            float sy = hashY * (screenH * 0.65f);
-            float twinkle = 0.4f + 0.6f * (float) Math.sin(globalTime * 2.2 * twinkleSpd + i * 1.7);
-            int starCol = AetherPalette.withAlpha(0xFFE0E7FF, Math.round(opacity * twinkle * 200f));
-            Render2D.drawCircle(vg, sx, sy, 1.3f, starCol);
-        }
-
-        // Periodic shooting stars
-        if (mm.customSky.shootingStars.isEnabled()) {
-            for (int m = 0; m < 2; m++) {
-                float cycle = (globalTime * 0.35f + m * 0.5f) % 1.0f;
-                if (cycle < 0.28f) {
-                    float t = cycle / 0.28f;
-                    float startX = screenW * (0.25f + m * 0.45f) + t * 180f;
-                    float startY = screenH * (0.08f + m * 0.1f) + t * 85f;
-                    float tailX = startX - 42f;
-                    float tailY = startY - 20f;
-                    int a = Math.round(opacity * (1f - t) * 220f);
-                    Render2D.drawTaperedLine(vg, startX, startY, tailX, tailY, 2.2f, 0.3f,
-                            AetherPalette.withAlpha(0xFFFFFFFF, a), AetherPalette.withAlpha(palette.primary, 0));
-                }
-            }
-        }
-    }
-
     private void renderColorFilter(ModuleManager mm, long vg, float screenW, float screenH) {
         float a = mm.colorFilter.intensity.asFloat();
         int col = AetherPalette.withAlpha(mm.colorFilter.filterArgb(), Math.round(a * 110f));
         Render2D.drawRoundedRect(vg, 0f, 0f, screenW, screenH, 0f, col);
+
+        float contrast = mm.colorFilter.contrastOverlay.asFloat();
+        if (contrast > 0.01f) {
+            int shadowA = Math.min(115, Math.round(contrast * 185f));
+            Render2D.drawRoundedGradient(vg, 0f, screenH * 0.72f, screenW, screenH * 0.28f, 0f,
+                    0x00000000, AetherPalette.withAlpha(0xFF000000, shadowA), true);
+        }
+        float vig = mm.colorFilter.vignetteStrength.asFloat();
+        if (vig > 0.01f) {
+            drawEdgeVignette(vg, screenW, screenH, AetherPalette.withAlpha(0xFF06070B, Math.min(200, Math.round(vig * 210f))));
+        }
     }
 
     private void renderMotionBlur(MinecraftClient mc, ModuleManager mm, NanoVgEngine engine, float screenW, float screenH, float dt) {
@@ -3625,37 +4144,54 @@ public final class VisualRenderer {
         prevCamZ = cam.z;
 
         float sens = mm.motionBlur.sensitivity.asFloat();
-        float angMag = mm.motionBlur.onlyMoving.isEnabled() ? 0f : (float) Math.hypot(dYaw, dPitch) * sens;
         float transSpeed = (float) Math.hypot(camDx, Math.hypot(camDy, camDz)) * 20f * sens;
-        float modeMul = switch (mm.motionBlur.blurMode.getValue()) {
+        float angMag = (float) Math.hypot(dYaw, dPitch) * sens;
+        if (mm.motionBlur.onlyMoving.isEnabled() && transSpeed < 0.08f) {
+            angMag = 0f;
+        }
+        String mode = mm.motionBlur.blurMode.getValue();
+        float modeMul = switch (mode) {
             case "Радиальный" -> 1.25f;
-            case "Накопление" -> 1.1f;
+            case "Аккумуляционный", "Накопление" -> 1.12f;
             default -> 1.0f;
         };
         float strength = Math.min(0.85f, (angMag * 0.06f + transSpeed * 0.02f) * modeMul) * mm.motionBlur.strength.asFloat();
-        float chrom = 1.0f + mm.motionBlur.chromaticIntensity.asFloat() * 0.4f;
-        float rawOffX = -dYaw * sens * 1.5f * chrom;
-        float rawOffY = -dPitch * sens * 1.5f * chrom;
+        float rawOffX = -dYaw * sens * 1.5f;
+        float rawOffY = -dPitch * sens * 1.5f;
 
-        // Exponential smoothing: kills per-frame jitter, keeps cinematic feel
         if (Float.isNaN(mbSmoothOffX)) {
             mbSmoothOffX = rawOffX;
             mbSmoothOffY = rawOffY;
             mbSmoothStrength = strength;
         } else {
-            float k = Math.min(1f, dt * 14f);
+            float decay = ("Аккумуляционный".equals(mode) || "Накопление".equals(mode)) ? 6.5f : 14f;
+            float k = Math.min(1f, dt * decay);
             mbSmoothOffX += (rawOffX - mbSmoothOffX) * k;
             mbSmoothOffY += (rawOffY - mbSmoothOffY) * k;
-            mbSmoothStrength += (strength - mbSmoothStrength) * Math.min(1f, dt * 10f);
+            mbSmoothStrength += (strength - mbSmoothStrength) * Math.min(1f, dt * (decay * 0.8f));
         }
 
         if (mbSmoothStrength <= 0.015f || engine == null || engine.blurImage() == 0) return;
 
-        float blurAlpha = Math.min(0.72f, mbSmoothStrength * 1.25f);
-        Render2D.drawMotionBlurPass(engine, screenW, screenH, mbSmoothOffX, mbSmoothOffY, blurAlpha);
+        int taps = Math.max(1, Math.min(4, Math.round(mm.motionBlur.samples.asFloat() / 4f)));
+        float baseAlpha = Math.min(0.68f, mbSmoothStrength * 1.15f) / taps;
+        for (int t = 1; t <= taps; t++) {
+            float frac = (float) t / taps;
+            Render2D.drawMotionBlurPass(engine, screenW, screenH, mbSmoothOffX * frac, mbSmoothOffY * frac, baseAlpha);
+        }
+
+        if (mm.motionBlur.chromaticAberration.isEnabled()) {
+            float chrom = mm.motionBlur.chromaticIntensity.asFloat() * mbSmoothStrength;
+            int fringeA = Math.min(48, Math.round(chrom * 32f));
+            if (fringeA > 2) {
+                long vg = engine.handle();
+                Render2D.drawScreenEdgeGradient(vg, screenW, screenH, AetherPalette.withAlpha(0xFFFF3366, fringeA), true, true);
+                Render2D.drawScreenEdgeGradient(vg, screenW, screenH, AetherPalette.withAlpha(0xFF38BDF8, fringeA), true, false);
+            }
+        }
     }
 
-    private void renderCustomScoreboard(MinecraftClient mc, ModuleManager mm, long vg, AetherPalette palette, float screenW, float screenH) {
+    private void renderCustomScoreboard(MinecraftClient mc, ModuleManager mm, NanoVgEngine engine, AetherPalette palette, float screenW, float screenH) {
         List<String[]> rows = mm.scoreboard.readRows(mc);
         String title = mm.scoreboard.readTitle(mc);
         if (rows.isEmpty() && (title == null || title.isEmpty())) return;
@@ -3669,66 +4205,123 @@ public final class VisualRenderer {
             }
         }
 
-        boolean right = "Правый".equals(mm.scoreboard.position.getValue());
+        long vg = engine.handle();
+        boolean showScores = mm.scoreboard.redScores.isEnabled();
+        String pos = mm.scoreboard.position.getValue();
         int accent = palette.resolvePalette(mm.scoreboard.palette.getValue(), mm.scoreboard.color.getValue(), globalTime, mm.scoreboard.colorSpeed.asFloat());
-        int surface = AetherPalette.withAlpha(palette.surface, Math.round(mm.scoreboard.opacity.asFloat() * 255f));
+        float sc = Math.max(0.6f, Math.min(1.6f, mm.scoreboard.scale.asFloat()));
         float rowH = 16f;
         float titleH = (mm.scoreboard.showTitle.isEnabled() && title != null && !title.isEmpty()) ? 22f : 0f;
-        float maxW = 60f;
+        float maxW = 72f;
         for (String[] r : rows) {
-            maxW = Math.max(maxW, Render2D.measureTextBold(vg, r[0], 9.6f) + Render2D.measureTextBold(vg, r[1], 9.6f) + 24f);
+            float rw = Render2D.measureTextBold(vg, r[0], 9.4f) + 20f;
+            if (showScores && r[1] != null && !r[1].isEmpty()) {
+                rw += Render2D.measureTextBold(vg, r[1], 9.2f) + 12f;
+            }
+            maxW = Math.max(maxW, rw);
         }
-        if (titleH > 0f) maxW = Math.max(maxW, Render2D.measureTextBold(vg, title, 10.2f) + 20f);
-        float w = Math.min(230f, maxW + 8f);
+        if (titleH > 0f) maxW = Math.max(maxW, Render2D.measureTextBold(vg, title, 10.0f) + 22f);
+        float w = Math.min(240f, maxW + 6f);
         float h = titleH + rows.size() * rowH + 10f;
-        float x = right ? screenW - w - 8f : 8f;
-        float y = 8f;
+        float sw = w * sc;
+        float sh = h * sc;
+
+        float x;
+        float y;
+        if ("Левый".equals(pos)) {
+            x = 10f + mm.scoreboard.offsetX.asFloat();
+            y = (screenH - sh) * 0.5f + mm.scoreboard.offsetY.asFloat();
+        } else if ("По центру".equals(pos)) {
+            x = (screenW - sw) * 0.5f + mm.scoreboard.offsetX.asFloat();
+            y = 48f + mm.scoreboard.offsetY.asFloat();
+        } else { // "Правый"
+            x = screenW - sw - 10f + mm.scoreboard.offsetX.asFloat();
+            y = (screenH - sh) * 0.5f + mm.scoreboard.offsetY.asFloat();
+        }
+        x = Math.max(4f, Math.min(screenW - sw - 4f, x));
+        y = Math.max(4f, Math.min(screenH - sh - 4f, y));
+
         float rad = mm.scoreboard.roundedCorners.isEnabled() ? mm.scoreboard.cornerRadius.asFloat() : 0f;
-        Render2D.drawShadow(vg, x, y, w, h, rad, 18f, palette.darkMode ? 0x55000000 : 0x2E000000);
-        Render2D.drawRoundedRect(vg, x, y, w, h, rad, surface);
-        Render2D.drawRoundedOutline(vg, x, y, w, h, rad, 1f, AetherPalette.withAlpha(palette.outline, 120));
-        Render2D.drawRoundedRect(vg, x, y, w, 3f, Math.min(3f, rad), accent);
-        float cy = y + 8f;
+
+        NanoVG.nvgSave(vg);
+        NanoVG.nvgTranslate(vg, x, y);
+        NanoVG.nvgScale(vg, sc, sc);
+        Render2D.drawLiquidGlassPanel(engine, 0f, 0f, w, h, rad, screenW, screenH, palette,
+                mm.scoreboard.opacity.asFloat(), -999f, -999f, 0f, mm.scoreboard.blur.isEnabled());
+        Render2D.drawRoundedRect(vg, 8f, 0f, w - 16f, 2f, 1f, accent);
+        float cy = 8f;
         if (titleH > 0f) {
-            Render2D.drawTextBold(vg, title, x + w * 0.5f, cy, 10.2f, accent,
+            Render2D.drawTextBold(vg, title, w * 0.5f, cy + 5f, 10.0f, accent,
                     NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
             cy += titleH;
         }
         int rowTextCol = mm.scoreboard.textColor.getValue();
         for (String[] r : rows) {
-            int valCol = mm.scoreboard.redScores.isEnabled() ? 0xFFFF5F6D : palette.onSurfaceVariant;
-            Render2D.drawTextBold(vg, r[0], x + 10f, cy + rowH * 0.5f, 9.6f, rowTextCol,
+            Render2D.drawTextBold(vg, r[0], 10f, cy + rowH * 0.5f, 9.4f, rowTextCol,
                     NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
-            Render2D.drawTextBold(vg, r[1], x + w - 10f, cy + rowH * 0.5f, 9.6f, valCol,
-                    NanoVG.NVG_ALIGN_RIGHT | NanoVG.NVG_ALIGN_MIDDLE);
+            if (showScores && r[1] != null && !r[1].isEmpty()) {
+                Render2D.drawTextBold(vg, r[1], w - 10f, cy + rowH * 0.5f, 9.2f, 0xFFFF5F6D,
+                        NanoVG.NVG_ALIGN_RIGHT | NanoVG.NVG_ALIGN_MIDDLE);
+            }
             cy += rowH;
         }
+        NanoVG.nvgRestore(vg);
     }
 
-    private void renderCustomTabList(MinecraftClient mc, ModuleManager mm, long vg, AetherPalette palette, float screenW, float screenH) {
+    private void renderCustomTabList(MinecraftClient mc, ModuleManager mm, NanoVgEngine engine, AetherPalette palette, float screenW, float screenH, float dt) {
+        boolean held = mc.options != null && mc.options.playerListKey != null && mc.options.playerListKey.isPressed()
+                && mc.currentScreen == null;
+        float targetAnim = held ? 1f : 0f;
+        tabOpenAnim += (targetAnim - tabOpenAnim) * Math.min(1f, dt * 16f);
+        if (tabOpenAnim < 0.02f) {
+            tabOpenAnim = 0f;
+            return;
+        }
         if (mc.getNetworkHandler() == null) return;
         var players = mc.getNetworkHandler().getPlayerList();
         if (players.isEmpty()) return;
+
+        long vg = engine.handle();
         int accent = palette.resolvePalette(mm.tabList.palette.getValue(), mm.tabList.color.getValue(), globalTime, mm.tabList.colorSpeed.asFloat());
-        int surface = AetherPalette.withAlpha(palette.surface, Math.round(mm.tabList.opacity.asFloat() * 255f));
-        int cols = Math.max(2, (int) Math.round(mm.tabList.columns.getValue()));
-        int rows = (players.size() + cols - 1) / cols;
-        float cellW = 142f;
+        int friendCol = mm.tabList.friendColor.getValue();
+        int cols = Math.max(1, Math.min(6, (int) Math.round(mm.tabList.columns.getValue())));
+        int maxShown = Math.min(players.size(), cols * 18);
+        int rows = (maxShown + cols - 1) / cols;
+        float cellW = 148f;
         float cellH = 22f;
-        float headerH = mm.tabList.showHeader.isEnabled() ? 22f : 0f;
-        float w = cols * cellW + 14f;
-        float h = headerH + rows * cellH + 22f;
+
+        String headerText = null;
+        String footerText = null;
+        if (mm.tabList.showHeader.isEnabled()) {
+            headerText = readTabHeaderFooter(mc, true);
+            footerText = readTabHeaderFooter(mc, false);
+        }
+        float headerH = mm.tabList.showHeader.isEnabled() ? (headerText != null && !headerText.isEmpty() ? 34f : 22f) : 0f;
+        float footerH = (footerText != null && !footerText.isEmpty()) ? 18f : 0f;
+
+        float w = Math.min(screenW - 24f, cols * cellW + 16f);
+        float actualCellW = (w - 16f) / cols;
+        float h = headerH + rows * cellH + footerH + 16f;
         float x = (screenW - w) * 0.5f;
-        float y = 18f;
-        Render2D.drawShadow(vg, x, y, w, h, 10f, 20f, palette.darkMode ? 0x55000000 : 0x2E000000);
-        Render2D.drawRoundedRect(vg, x, y, w, h, 10f, surface);
-        Render2D.drawRoundedOutline(vg, x, y, w, h, 10f, 1f, AetherPalette.withAlpha(palette.outline, 120));
-        Render2D.drawRoundedRect(vg, x, y, w, 3f, 3f, accent);
+        float y = 16f - (1f - tabOpenAnim) * 14f;
+        float rad = mm.tabList.cornerRadius.asFloat();
+
+        NanoVG.nvgSave(vg);
+        NanoVG.nvgGlobalAlpha(vg, tabOpenAnim);
+        Render2D.drawLiquidGlassPanel(engine, x, y, w, h, rad, screenW, screenH, palette,
+                mm.tabList.opacity.asFloat(), -999f, -999f, 0f, mm.tabList.blur.isEnabled());
+        Render2D.drawRoundedRect(vg, x + 16f, y, w - 32f, 2f, 1f, accent);
 
         if (headerH > 0f) {
             String srv = mc.getCurrentServerEntry() != null ? mc.getCurrentServerEntry().address : "Singleplayer";
-            Render2D.drawTextBold(vg, "Aether · " + srv + " (" + players.size() + ")",
-                    x + w * 0.5f, y + 14f, 9.2f, accent, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+            Render2D.drawTextBold(vg, srv + "  ·  " + players.size(),
+                    x + w * 0.5f, y + 13f, 9.2f, accent, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+            if (headerText != null && !headerText.isEmpty()) {
+                Render2D.pushScissor(vg, x + 10f, y + 20f, w - 20f, 14f);
+                Render2D.drawText(vg, headerText, x + w * 0.5f, y + 26f, 8.2f, palette.onSurfaceVariant,
+                        NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+                Render2D.popScissor(vg);
+            }
         }
 
         boolean showHeads = mm.tabList.showHeads.isEnabled();
@@ -3736,60 +4329,99 @@ public final class VisualRenderer {
         boolean pingNum = mm.tabList.pingAsNumber.isEnabled();
         int i = 0;
         for (PlayerListEntry e : players) {
+            if (i >= maxShown) break;
             int col = i % cols;
             int row = i / cols;
-            float cx = x + 7f + col * cellW;
-            float cy = y + 14f + headerH + row * cellH;
+            float cx = x + 8f + col * actualCellW;
+            float cy = y + 8f + headerH + row * cellH;
             String rawName = profileName(e);
             String name = rawName;
             String myName = mc.player != null ? mc.player.getName().getString() : null;
             if (mm.nameProtect.isEnabled() && mm.nameProtect.maskInTab.isEnabled() && myName != null && name.equalsIgnoreCase(myName)) {
                 name = mm.nameProtect.mask(name);
             }
-            boolean isFriend = hiFriends && dev.aetherclient.client.friend.FriendsManager.get() != null
-                    && dev.aetherclient.client.friend.FriendsManager.get().isFriend(rawName);
+            boolean isFriend = hiFriends && FriendsManager.get() != null
+                    && FriendsManager.get().isFriend(rawName);
             if (isFriend) {
-                Render2D.drawRoundedRect(vg, cx + 2f, cy + 1f, cellW - 4f, cellH - 2f, 5f, AetherPalette.withAlpha(0xFF10B981, 45));
+                Render2D.drawRoundedRect(vg, cx + 2f, cy + 1f, actualCellW - 4f, cellH - 2f, 5f,
+                        AetherPalette.withAlpha(friendCol, 42));
             }
             float textOffset = 8f;
             if (showHeads) {
-                int headCol = isFriend ? 0xFF10B981 : AetherPalette.withAlpha(accent, 190);
-                Render2D.drawRoundedRect(vg, cx + 6f, cy + 4f, 14f, 14f, 4f, headCol);
-                String initial = rawName.isEmpty() ? "?" : rawName.substring(0, 1).toUpperCase();
-                Render2D.drawTextBold(vg, initial, cx + 13f, cy + 11f, 8.0f, 0xFFFFFFFF, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
-                textOffset = 24f;
+                engine.textures().drawPlayerHead(engine, mc, e, cx + 5f, cy + 4f, 14f, 3.5f, palette, rawName);
+                textOffset = 23f;
             }
-            Render2D.pushScissor(vg, cx + 2f, cy, cellW - 4f, cellH);
-            Render2D.drawTextBold(vg, name, cx + textOffset, cy + cellH * 0.5f, 9.6f,
-                    isFriend ? 0xFF34D399 : palette.onSurface, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
+            float pingReserved = mm.tabList.showPing.isEnabled() ? (pingNum ? 38f : 26f) : 8f;
+            Render2D.pushScissor(vg, cx + textOffset - 1f, cy, Math.max(12f, actualCellW - textOffset - pingReserved), cellH);
+            Render2D.drawTextBold(vg, name, cx + textOffset, cy + cellH * 0.5f, 9.4f,
+                    isFriend ? friendCol : palette.onSurface, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
             Render2D.popScissor(vg);
             if (mm.tabList.showPing.isEnabled()) {
                 int ping = e.getLatency();
                 int pingCol = ping > 140 ? 0xFFFFB4AB : (ping > 60 ? palette.tertiary : palette.primary);
                 if (pingNum) {
-                    Render2D.drawTextBold(vg, ping + " ms", cx + cellW - 8f, cy + cellH * 0.5f, 9.0f, pingCol,
+                    Render2D.drawTextBold(vg, ping + "ms", cx + actualCellW - 6f, cy + cellH * 0.5f, 8.6f, pingCol,
                             NanoVG.NVG_ALIGN_RIGHT | NanoVG.NVG_ALIGN_MIDDLE);
                 } else {
                     int bars = ping <= 0 ? 4 : (ping < 70 ? 4 : (ping < 140 ? 3 : (ping < 250 ? 2 : 1)));
                     for (int b = 0; b < 4; b++) {
                         float bh = 3.5f + b * 2.0f;
                         int bCol = b < bars ? pingCol : AetherPalette.withAlpha(palette.onSurfaceVariant, 70);
-                        Render2D.drawRoundedRect(vg, cx + cellW - 22f + b * 3.5f, cy + 15f - bh, 2.2f, bh, 0.8f, bCol);
+                        Render2D.drawRoundedRect(vg, cx + actualCellW - 20f + b * 3.5f, cy + 15f - bh, 2.2f, bh, 0.8f, bCol);
                     }
                 }
             }
             i++;
         }
+
+        if (footerH > 0f) {
+            Render2D.pushScissor(vg, x + 10f, y + h - footerH - 4f, w - 20f, footerH);
+            Render2D.drawText(vg, footerText, x + w * 0.5f, y + h - footerH * 0.5f - 4f, 8.2f,
+                    palette.onSurfaceVariant, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+            Render2D.popScissor(vg);
+        }
+        NanoVG.nvgRestore(vg);
+    }
+
+    private static String readTabHeaderFooter(MinecraftClient mc, boolean header) {
+        try {
+            if (mc.inGameHud == null || mc.inGameHud.getPlayerListHud() == null) return null;
+            Object tabHud = mc.inGameHud.getPlayerListHud();
+            if (!tabHeaderFooterResolved) {
+                tabHeaderFooterResolved = true;
+                for (Field f : tabHud.getClass().getDeclaredFields()) {
+                    if (!Text.class.isAssignableFrom(f.getType())) continue;
+                    String fn = f.getName();
+                    f.setAccessible(true);
+                    if (fn.equals("field_2153") || fn.equals("header")) {
+                        cachedTabHeaderField = f;
+                    } else if (fn.equals("field_2154") || fn.equals("footer")) {
+                        cachedTabFooterField = f;
+                    }
+                }
+            }
+            Field target = header ? cachedTabHeaderField : cachedTabFooterField;
+            if (target == null) return null;
+            Object val = target.get(tabHud);
+            if (val instanceof Text t) {
+                String raw = t.getString().replace('\n', ' ').trim();
+                return raw.isEmpty() ? null : raw;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private static String profileName(PlayerListEntry entry) {
         try {
             Object profile = entry.getProfile();
             if (profile == null) return "?";
-            for (java.lang.reflect.Method m : profile.getClass().getMethods()) {
-                if (m.getName().equals("getName") && m.getParameterCount() == 0 && m.getReturnType() == String.class) {
+            // MC 1.21.11 (Authlib 7) GameProfile is a record with name()
+            for (Method m : profile.getClass().getMethods()) {
+                if ((m.getName().equals("name") || m.getName().equals("getName"))
+                        && m.getParameterCount() == 0 && m.getReturnType() == String.class) {
                     Object name = m.invoke(profile);
-                    return name instanceof String s ? s : "?";
+                    if (name instanceof String s && !s.isEmpty()) return s;
                 }
             }
         } catch (Throwable ignored) {
@@ -3819,15 +4451,34 @@ public final class VisualRenderer {
         return d;
     }
 
+    private static float wrapRad(float rad) {
+        float pi = (float) Math.PI;
+        float twoPi = pi * 2f;
+        float r = rad % twoPi;
+        if (r > pi) r -= twoPi;
+        if (r < -pi) r += twoPi;
+        return r;
+    }
+
     private static float readBreakProgress(MinecraftClient mc) {
         try {
             Object im = mc.interactionManager;
             if (im == null) return 0f;
-            for (java.lang.reflect.Field f : im.getClass().getDeclaredFields()) {
-                if (f.getType() != float.class) continue;
-                f.setAccessible(true);
-                float v = f.getFloat(im);
-                if (v > 0f) return v;
+            if (!breakProgressResolved) {
+                breakProgressResolved = true;
+                for (Field f : im.getClass().getDeclaredFields()) {
+                    if (f.getType() != float.class) continue;
+                    String fn = f.getName();
+                    if (fn.equals("field_3715") || fn.equals("currentBreakingProgress")) {
+                        f.setAccessible(true);
+                        cachedBreakProgressField = f;
+                        break;
+                    }
+                }
+            }
+            if (cachedBreakProgressField != null) {
+                float v = cachedBreakProgressField.getFloat(im);
+                return Math.max(0f, Math.min(1f, v));
             }
         } catch (Throwable ignored) {
         }
@@ -3887,33 +4538,43 @@ public final class VisualRenderer {
         double spinAngle = globalTime * mm.chinaHat.spinSpeed.asFloat() * 2.0;
 
         int segments = Math.max(12, Math.min(64, (int) mm.chinaHat.segments.asFloat()));
-        int layersCount = mm.chinaHat.layers.isEnabled() ? Math.max(1, Math.min(4, mm.chinaHat.layerCount.getValue().intValue())) : 1;
         String style = mm.chinaHat.style.getValue();
+        int layersCount = mm.chinaHat.layers.isEnabled()
+                ? Math.max(1, Math.min(4, mm.chinaHat.layerCount.getValue().intValue()))
+                : 1;
+        if ("Многоярусный".equals(style)) {
+            layersCount = Math.max(3, layersCount);
+        }
 
         for (int layer = 0; layer < layersCount; layer++) {
-            float lRadius = layer > 0 ? radius * (1.0f - layer * 0.18f) : radius;
+            float lRadius = layer > 0 ? radius * (1.0f - layer * 0.20f) : radius;
             float lHeight = layer > 0 ? height * (1.0f - layer * 0.14f) : height;
-            double baseY = py + eyeH + 0.38 + offY + bob + (layer * 0.08);
+            double baseY = py + eyeH + 0.38 + offY + bob + (layer * 0.09);
             double tipY = baseY + lHeight;
 
             if ("Шляпа ведьмы".equals(style)) {
                 lHeight *= 1.6f;
                 tipY = baseY + lHeight;
+            } else if ("Зонтик".equals(style)) {
+                lRadius *= 1.22f;
+                lHeight *= 0.65f;
+                tipY = baseY + lHeight;
             }
 
             if ("Нимб / Ореол".equals(style)) {
-                // Floating halo ring
                 double haloY = baseY + 0.15;
                 float[] hScrX = hatBaseScrX;
                 float[] hScrY = hatBaseScrY;
                 boolean[] hVis = hatBaseVis;
-                java.util.Arrays.fill(hVis, 0, segments + 1, false);
+                Arrays.fill(hVis, 0, segments + 1, false);
                 for (int i = 0; i <= segments; i++) {
                     double angle = spinAngle + (2.0 * Math.PI * (i % segments)) / segments;
                     double bx = px + Math.cos(angle) * (radius * 0.65);
                     double bz = pz + Math.sin(angle) * (radius * 0.65);
                     if (wts.project(bx, haloY, bz, ptScratch)) {
-                        hScrX[i] = ptScratch[0]; hScrY[i] = ptScratch[1]; hVis[i] = true;
+                        hScrX[i] = ptScratch[0];
+                        hScrY[i] = ptScratch[1];
+                        hVis[i] = true;
                     }
                 }
                 for (int i = 0; i < segments; i++) {
@@ -3932,40 +4593,59 @@ public final class VisualRenderer {
 
             float[] baseScrX = hatBaseScrX;
             float[] baseScrY = hatBaseScrY;
+            float[] baseDepth = hatBaseDepth;
             boolean[] baseVis = hatBaseVis;
-            java.util.Arrays.fill(baseVis, 0, segments + 1, false);
+            Arrays.fill(baseVis, 0, segments + 1, false);
 
             for (int i = 0; i <= segments; i++) {
                 double angle = spinAngle + (2.0 * Math.PI * (i % segments)) / segments;
-                double bx = px + Math.cos(angle) * lRadius;
-                double bz = pz + Math.sin(angle) * lRadius;
+                double rSeg = "Зонтик".equals(style) ? lRadius * (i % 2 == 0 ? 1.0f : 0.90f) : lRadius;
+                double bx = px + Math.cos(angle) * rSeg;
+                double bz = pz + Math.sin(angle) * rSeg;
                 if (wts.project(bx, baseY, bz, ptScratch2)) {
                     baseScrX[i] = ptScratch2[0];
                     baseScrY[i] = ptScratch2[1];
+                    baseDepth[i] = ptScratch2[2];
                     baseVis[i] = true;
                 } else {
                     baseVis[i] = false;
                 }
             }
 
-            int fillAlpha = (layer > 0 ? 0x66000000 : 0x50000000) | (baseColor & 0x00FFFFFF);
+            // Painter's algorithm: depth-sort triangles back-to-front by view Z
+            int drawCount = 0;
             for (int i = 0; i < segments; i++) {
-                if (!baseVis[i] || !baseVis[i + 1]) continue;
-                try (MemoryStack stack = MemoryStack.stackPush()) {
-                    NVGColor cFill = NanoVgEngine.argbToNvg(fillAlpha, NVGColor.malloc(stack));
-                    NanoVG.nvgBeginPath(vg);
-                    NanoVG.nvgMoveTo(vg, tipScrX, tipScrY);
-                    NanoVG.nvgLineTo(vg, baseScrX[i], baseScrY[i]);
-                    NanoVG.nvgLineTo(vg, baseScrX[i + 1], baseScrY[i + 1]);
-                    NanoVG.nvgClosePath(vg);
-                    NanoVG.nvgFillColor(vg, cFill);
-                    NanoVG.nvgFill(vg);
+                if (baseVis[i] && baseVis[i + 1]) {
+                    hatOrderScratch[drawCount++] = i;
+                }
+            }
+            for (int a = 1; a < drawCount; a++) {
+                int key = hatOrderScratch[a];
+                float keyZ = (baseDepth[key] + baseDepth[key + 1]) * 0.5f;
+                int b = a - 1;
+                while (b >= 0 && ((baseDepth[hatOrderScratch[b]] + baseDepth[hatOrderScratch[b] + 1]) * 0.5f) < keyZ) {
+                    hatOrderScratch[b + 1] = hatOrderScratch[b];
+                    b--;
+                }
+                hatOrderScratch[b + 1] = key;
+            }
+
+            int fillA = layer > 0 ? 0x62 : 0x52;
+            for (int k = 0; k < drawCount; k++) {
+                int i = hatOrderScratch[k];
+                float frac = (float) i / segments;
+                int segCol = AetherPalette.lerpArgb(baseColor, tipColor, 0.35f + 0.35f * (float) Math.sin(frac * Math.PI * 2.0));
+                int triFill = AetherPalette.withAlpha(segCol, fillA);
+                Render2D.drawFilledPoly3(vg, tipScrX, tipScrY, baseScrX[i], baseScrY[i],
+                        baseScrX[i + 1], baseScrY[i + 1], triFill, 0, 0f);
+                if ("Зонтик".equals(style) && i % 4 == 0) {
+                    Render2D.drawLine(vg, tipScrX, tipScrY, baseScrX[i], baseScrY[i], 1.1f, AetherPalette.withAlpha(tipColor, 185));
                 }
             }
 
-            int rimColor = 0xEE000000 | (baseColor & 0x00FFFFFF);
+            int rimColor = AetherPalette.withAlpha(baseColor, 235);
             if (mm.chinaHat.glow.isEnabled()) {
-                int glowCol = 0x55000000 | (baseColor & 0x00FFFFFF);
+                int glowCol = AetherPalette.withAlpha(tipColor, 80);
                 try (MemoryStack stack = MemoryStack.stackPush()) {
                     NVGColor cGlow = NanoVgEngine.argbToNvg(glowCol, NVGColor.malloc(stack));
                     NanoVG.nvgBeginPath(vg);
@@ -3990,7 +4670,7 @@ public final class VisualRenderer {
                     if (!started) { NanoVG.nvgMoveTo(vg, baseScrX[i], baseScrY[i]); started = true; }
                     else { NanoVG.nvgLineTo(vg, baseScrX[i], baseScrY[i]); }
                 }
-                NanoVG.nvgStrokeWidth(vg, layer > 0 ? 1.4f : 2.2f);
+                NanoVG.nvgStrokeWidth(vg, layer > 0 ? 1.4f : 2.1f);
                 NanoVG.nvgStrokeColor(vg, cRim);
                 NanoVG.nvgStroke(vg);
             }
@@ -4181,44 +4861,75 @@ public final class VisualRenderer {
     private void renderWaypoints(MinecraftClient mc, ModuleManager mm, long vg, AetherPalette palette) {
         if (mc.player == null || mc.world == null) return;
         String curDim = mc.world.getRegistryKey().getValue().toString();
+        String curWorld = dev.aetherclient.client.module.impl.WaypointsModule.resolveCurrentWorldKey(mc);
+        boolean allowNetherConv = mm.waypoints.netherConversion.isEnabled();
         double maxDist = mm.waypoints.maxDistance.getValue();
         float sc = mm.waypoints.scale.asFloat();
         String style = mm.waypoints.style.getValue();
         int defaultCol = mm.waypoints.color.getValue();
 
         for (var wp : mm.waypoints.getWaypoints()) {
-            if (!curDim.equals(wp.dimension)) continue;
-            double dist = Math.hypot(wp.x - mc.player.getX(), Math.hypot(wp.y - mc.player.getY(), wp.z - mc.player.getZ()));
+            if (!wp.visible) continue;
+            if (wp.worldKey != null && !wp.worldKey.isEmpty() && !"global".equals(wp.worldKey)
+                    && !curWorld.equals(wp.worldKey)) {
+                continue;
+            }
+
+            double wx = wp.x;
+            double wy = wp.y;
+            double wz = wp.z;
+            String dimTag = "";
+            if (!curDim.equals(wp.dimension)) {
+                if (!allowNetherConv) continue;
+                if (curDim.contains("overworld") && wp.dimension != null && wp.dimension.contains("nether")) {
+                    wx *= 8.0;
+                    wz *= 8.0;
+                    dimTag = " [N]";
+                } else if (curDim.contains("nether") && wp.dimension != null && wp.dimension.contains("overworld")) {
+                    wx /= 8.0;
+                    wz /= 8.0;
+                    dimTag = " [OW]";
+                } else {
+                    continue;
+                }
+            }
+
+            double dist = Math.hypot(wx - mc.player.getX(), Math.hypot(wy - mc.player.getY(), wz - mc.player.getZ()));
             if (dist > maxDist) continue;
             int col = wp.color != 0 ? wp.color : defaultCol;
 
-            if (mm.waypoints.showBeam.isEnabled() && wts.project(wp.x, wp.y, wp.z, ptScratch) && wts.project(wp.x, wp.y + 42.0, wp.z, ptScratch2)) {
-                Render2D.drawTaperedLine(vg, ptScratch[0], ptScratch[1], ptScratch2[0], ptScratch2[1],
-                        3.5f * sc, 0.8f * sc, AetherPalette.withAlpha(col, 150), AetherPalette.withAlpha(col, 0));
+            if (mm.waypoints.showBeam.isEnabled()
+                    && wts.projectClippedSegment(wx, wy, wz, wx, wy + 52.0, wz, segScratch)) {
+                Render2D.drawTaperedLine(vg, segScratch[0], segScratch[1], segScratch[2], segScratch[3],
+                        3.2f * sc, 0.7f * sc, AetherPalette.withAlpha(col, 140), AetherPalette.withAlpha(col, 0));
             }
 
-            if (wts.project(wp.x, wp.y + 1.2, wp.z, ptScratch)) {
+            if (wts.project(wx, wy + 1.2, wz, ptScratch)) {
                 float sx = ptScratch[0];
                 float sy = ptScratch[1];
-                float r = 7.5f * sc;
+                float r = 7.2f * sc;
                 if ("Кольцо".equals(style)) {
-                    Render2D.drawRing(vg, sx, sy, r, 2.0f * sc, col);
-                    Render2D.drawCircle(vg, sx, sy, r * 0.4f, AetherPalette.withAlpha(0xFFFFFFFF, 220));
+                    Render2D.drawRing(vg, sx, sy, r, 1.9f * sc, col);
+                    Render2D.drawCircle(vg, sx, sy, r * 0.38f, AetherPalette.withAlpha(0xFFFFFFFF, 220));
                 } else if ("Маяк".equals(style)) {
-                    Render2D.drawCircle(vg, sx, sy, r * 1.4f, AetherPalette.withAlpha(col, 65));
-                    Render2D.drawCircle(vg, sx, sy, r * 0.65f, col);
+                    Render2D.drawCircle(vg, sx, sy, r * 1.35f, AetherPalette.withAlpha(col, 60));
+                    Render2D.drawCircle(vg, sx, sy, r * 0.62f, col);
                 } else { // "Ромб"
-                    Render2D.drawLine(vg, sx, sy - r, sx + r, sy, 2.0f * sc, col);
-                    Render2D.drawLine(vg, sx + r, sy, sx, sy + r, 2.0f * sc, col);
-                    Render2D.drawLine(vg, sx, sy + r, sx - r, sy, 2.0f * sc, col);
-                    Render2D.drawLine(vg, sx - r, sy, sx, sy - r, 2.0f * sc, col);
+                    Render2D.drawLine(vg, sx, sy - r, sx + r, sy, 1.9f * sc, col);
+                    Render2D.drawLine(vg, sx + r, sy, sx, sy + r, 1.9f * sc, col);
+                    Render2D.drawLine(vg, sx, sy + r, sx - r, sy, 1.9f * sc, col);
+                    Render2D.drawLine(vg, sx - r, sy, sx, sy - r, 1.9f * sc, col);
                 }
-                String label = mm.waypoints.showDistance.isEnabled()
+                String label = (mm.waypoints.showDistance.isEnabled()
                         ? wp.name + " · " + Math.round(dist) + "m"
-                        : wp.name;
-                float tw = Render2D.measureTextBold(vg, label, 8.8f * sc) + 10f;
-                Render2D.drawRoundedRect(vg, sx - tw * 0.5f, sy - r - 18f * sc, tw, 13f * sc, 4f, AetherPalette.withAlpha(palette.surface, 190));
-                Render2D.drawTextBold(vg, label, sx, sy - r - 11.5f * sc, 8.8f * sc, col, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+                        : wp.name) + dimTag;
+                float tw = Render2D.measureTextBold(vg, label, 8.6f * sc) + 10f;
+                Render2D.drawRoundedRect(vg, sx - tw * 0.5f, sy - r - 18f * sc, tw, 13f * sc, 4f,
+                        AetherPalette.withAlpha(palette.surface, 200));
+                Render2D.drawRoundedOutline(vg, sx - tw * 0.5f, sy - r - 18f * sc, tw, 13f * sc, 4f,
+                        0.75f, AetherPalette.withAlpha(col, 140));
+                Render2D.drawTextBold(vg, label, sx, sy - r - 11.5f * sc, 8.6f * sc, col,
+                        NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
             }
         }
     }
@@ -4239,39 +4950,217 @@ public final class VisualRenderer {
         float w = 9 * slotW + pad * 2f;
         float h = slotH + pad * 2f;
         float x = (screenW - w) * 0.5f;
-        float y = screenH - h - 10f;
+        float y = screenH - h - 8f;
         float r = mm.customHotbar.cornerRadius.asFloat();
         int accent = mm.customHotbar.accentColor.getValue();
         String style = mm.customHotbar.style.getValue();
+        float opacity = mm.customHotbar.opacity.asFloat();
 
-        Render2D.drawLiquidGlassPanel(engine, x, y, w, h, r, screenW, screenH, palette,
-                mm.customHotbar.opacity.asFloat(), -999f, -999f, 0f);
-        if ("Неон".equals(style)) {
-            Render2D.drawRoundedOutline(vg, x, y, w, h, r, 1.3f, AetherPalette.withAlpha(accent, 180));
+        if ("Минимал".equals(style)) {
+            Render2D.drawRoundedRect(vg, x, y, w, h, r, AetherPalette.withAlpha(palette.surfaceContainer, Math.round(opacity * 235f)));
+            Render2D.drawRoundedOutline(vg, x + 0.5f, y + 0.5f, w - 1f, h - 1f, Math.max(0f, r - 0.5f), 0.85f, palette.outline);
+        } else {
+            Render2D.drawHudGlass(engine, x, y, w, h, r, screenW, screenH, palette, opacity);
+            if ("Неон".equals(style)) {
+                Render2D.drawGlowBox(vg, x, y, w, h, r, 1.3f, AetherPalette.withAlpha(accent, 195));
+            }
         }
 
         float selX = x + pad + hotbarSlideSlot * slotW;
         float selY = y + pad;
         float innerR = Math.max(3f, r - 3f);
-        Render2D.drawRoundedRect(vg, selX + 1f, selY + 1f, slotW - 2f, slotH - 2f, innerR, AetherPalette.withAlpha(accent, 75));
-        Render2D.drawRoundedOutline(vg, selX + 1f, selY + 1f, slotW - 2f, slotH - 2f, innerR, 1.4f, AetherPalette.withAlpha(accent, 230));
+        Render2D.drawRoundedRect(vg, selX + 1.5f, selY + 1.5f, slotW - 3f, slotH - 3f, innerR,
+                AetherPalette.withAlpha(accent, "Минимал".equals(style) ? 45 : 70));
+        Render2D.drawRoundedOutline(vg, selX + 1.5f, selY + 1.5f, slotW - 3f, slotH - 3f, innerR,
+                1.3f, AetherPalette.withAlpha(accent, 225));
 
         for (int i = 0; i < 9; i++) {
             float sx = x + pad + i * slotW;
             ItemStack st = mc.player.getInventory().getStack(i);
-            if (!st.isEmpty()) {
-                int dotCol = i == sel ? 0xFFFFFFFF : AetherPalette.withAlpha(palette.onSurfaceVariant, 175);
-                Render2D.drawCircle(vg, sx + slotW * 0.5f, selY + slotH * 0.52f, st.getCount() > 1 ? 4.2f : 3.2f, dotCol);
-                if (st.getCount() > 1) {
-                    Render2D.drawTextBold(vg, String.valueOf(st.getCount()), sx + slotW - 5f, selY + slotH - 5f, 7.5f,
-                            palette.onSurface, NanoVG.NVG_ALIGN_RIGHT | NanoVG.NVG_ALIGN_BOTTOM);
+            drawHotbarSlotContent(engine, mc, palette, st, sx, selY, slotW, slotH, i == sel,
+                    mm.customHotbar.showSlotNumbers.isEnabled() ? String.valueOf(i + 1) : null, accent);
+        }
+
+        // Offhand slot on the left when holding an offhand item
+        ItemStack off = mc.player.getOffHandStack();
+        if (!off.isEmpty()) {
+            float offX = x - h - 6f;
+            if ("Минимал".equals(style)) {
+                Render2D.drawRoundedRect(vg, offX, y, h, h, r, AetherPalette.withAlpha(palette.surfaceContainer, Math.round(opacity * 235f)));
+                Render2D.drawRoundedOutline(vg, offX + 0.5f, y + 0.5f, h - 1f, h - 1f, Math.max(0f, r - 0.5f), 0.85f, palette.outline);
+            } else {
+                Render2D.drawHudGlass(engine, offX, y, h, h, r, screenW, screenH, palette, opacity);
+            }
+            drawHotbarSlotContent(engine, mc, palette, off, offX + pad, selY, slotW, slotH, false, "F", accent);
+        }
+    }
+
+    private static void drawHotbarSlotContent(
+            NanoVgEngine engine, MinecraftClient mc, AetherPalette palette, ItemStack st,
+            float sx, float sy, float slotW, float slotH, boolean selected, String badge, int accent
+    ) {
+        long vg = engine.handle();
+        if (!st.isEmpty()) {
+            float iconSz = 18f;
+            float ix = sx + (slotW - iconSz) * 0.5f;
+            float iy = sy + (slotH - iconSz) * 0.5f - (st.isDamageable() && st.getDamage() > 0 ? 1.5f : 0f);
+            engine.textures().drawItemIcon(engine, mc, st, ix, iy, iconSz, palette);
+            if (st.getCount() > 1) {
+                Render2D.drawTextBold(vg, String.valueOf(st.getCount()), sx + slotW - 4.5f, sy + slotH - 4f, 7.6f,
+                        palette.onSurface, NanoVG.NVG_ALIGN_RIGHT | NanoVG.NVG_ALIGN_BOTTOM);
+            }
+            if (st.isDamageable() && st.getMaxDamage() > 0 && st.getDamage() > 0) {
+                float dur = Math.max(0f, Math.min(1f, 1f - (float) st.getDamage() / st.getMaxDamage()));
+                int dCol = dur > 0.5f ? 0xFF34D399 : (dur > 0.25f ? 0xFFF59E0B : 0xFFEF4444);
+                float bw = slotW - 10f;
+                Render2D.drawRoundedRect(vg, sx + 5f, sy + slotH - 4.5f, bw, 2.0f, 1f, 0x88000000);
+                Render2D.drawRoundedRect(vg, sx + 5f, sy + slotH - 4.5f, bw * dur, 2.0f, 1f, dCol);
+            }
+        }
+        if (badge != null) {
+            Render2D.drawText(vg, badge, sx + 4.5f, sy + 4.0f, 7.0f,
+                    selected ? accent : AetherPalette.withAlpha(palette.onSurfaceVariant, 145),
+                    NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_TOP);
+        }
+    }
+
+    private void renderTntTimer(MinecraftClient mc, ModuleManager mm, long vg, AetherPalette palette, float tickDelta) {
+        if (mc.world == null || mc.player == null) return;
+        double maxDistSq = mm.tntTimer.maxDistance.getValue() * mm.tntTimer.maxDistance.getValue();
+        float sc = mm.tntTimer.scale.asFloat();
+        boolean twoDec = "0.01s".equals(mm.tntTimer.decimals.getValue());
+        boolean showRing = mm.tntTimer.showBlastRing.isEnabled();
+        boolean showArc = mm.tntTimer.showProgressRing.isEnabled();
+        boolean showCreepers = mm.tntTimer.showCreepers.isEnabled();
+
+        for (Entity e : mc.world.getEntities()) {
+            if (!e.isAlive() || e.squaredDistanceTo(mc.player) > maxDistSq) continue;
+
+            float remainingSec = -1f;
+            float progress = 0f; // 0 = just lit, 1 = boom
+            float blastR = 4.0f;
+            double labelYOff = e.getHeight() + 0.45;
+
+            if (e instanceof TntEntity tnt) {
+                int fuse = Math.max(0, tnt.getFuse());
+                remainingSec = Math.max(0f, (fuse - tickDelta) / 20f);
+                progress = Math.max(0f, Math.min(1f, 1f - remainingSec / 4.0f));
+                blastR = 4.0f;
+            } else if (showCreepers && e instanceof CreeperEntity creeper) {
+                float fuseProg = creeper.getLerpedFuseTime(tickDelta);
+                if (fuseProg > 0.01f || creeper.isIgnited() || creeper.getFuseSpeed() > 0) {
+                    progress = Math.max(0f, Math.min(1f, fuseProg));
+                    remainingSec = Math.max(0f, (1f - progress) * 1.5f);
+                    blastR = creeper.isCharged() ? 6.0f : 3.0f;
                 }
             }
-            if (mm.customHotbar.showSlotNumbers.isEnabled()) {
-                Render2D.drawText(vg, String.valueOf(i + 1), sx + 5f, selY + 5f, 7.2f,
-                        i == sel ? accent : AetherPalette.withAlpha(palette.onSurfaceVariant, 150),
-                        NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_TOP);
+            if (remainingSec < 0f) continue;
+
+            Vec3d pos = e.getLerpedPos(tickDelta);
+            int timerCol = progress < 0.5f
+                    ? AetherPalette.lerpArgb(0xFF34D399, 0xFFF59E0B, progress * 2f)
+                    : AetherPalette.lerpArgb(0xFFF59E0B, 0xFFEF4444, (progress - 0.5f) * 2f);
+
+            if (showRing) {
+                drawHolographicGroundDisc(vg, pos.x, pos.y + 0.05, pos.z, blastR, 1.6f,
+                        AetherPalette.withAlpha(timerCol, 190), false, 0);
             }
+
+            if (wts.project(pos.x, pos.y + labelYOff, pos.z, ptScratch)) {
+                float sx = ptScratch[0];
+                float sy = ptScratch[1];
+                String label = twoDec
+                        ? String.format(Locale.ROOT, "%.2fs", remainingSec)
+                        : String.format(Locale.ROOT, "%.1fs", remainingSec);
+                float fontSize = 9.5f * sc;
+                float arcPad = showArc ? 14f * sc : 0f;
+                float tw = Render2D.measureTextBold(vg, label, fontSize) + 12f * sc + arcPad;
+                float th = 17f * sc;
+                float bx = sx - tw * 0.5f;
+                float by = sy - th * 0.5f;
+
+                Render2D.drawRoundedRect(vg, bx, by, tw, th, 5f * sc, AetherPalette.withAlpha(palette.surfaceContainerHigh, 220));
+                Render2D.drawRoundedOutline(vg, bx, by, tw, th, 5f * sc, 1.0f, AetherPalette.withAlpha(timerCol, 200));
+                if (showArc) {
+                    float acx = bx + 9f * sc;
+                    float acy = sy;
+                    float ar = 4.6f * sc;
+                    Render2D.drawRing(vg, acx, acy, ar, 1.4f, AetherPalette.withAlpha(palette.onSurfaceVariant, 70));
+                    Render2D.drawArc(vg, acx, acy, ar, 1.6f, (float) (-Math.PI * 0.5),
+                            (float) ((1f - progress) * Math.PI * 2.0), timerCol);
+                }
+                Render2D.drawTextBold(vg, label, bx + arcPad + (tw - arcPad) * 0.5f, sy, fontSize, timerCol,
+                        NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+            }
+        }
+    }
+
+    private void renderSaturationOverlay(MinecraftClient mc, ModuleManager mm, NanoVgEngine engine, AetherPalette palette, float screenW, float screenH) {
+        if (mc.player == null || mc.player.isCreative() || mc.player.isSpectator()) return;
+        HungerManager hm = mc.player.getHungerManager();
+        if (hm == null) return;
+
+        int food = hm.getFoodLevel();
+        float sat = hm.getSaturationLevel();
+
+        ItemStack held = mc.player.getMainHandStack();
+        FoodComponent foodComp = held.get(DataComponentTypes.FOOD);
+        if (foodComp == null) {
+            held = mc.player.getOffHandStack();
+            foodComp = held.get(DataComponentTypes.FOOD);
+        }
+
+        boolean showBar = mm.saturationOverlay.showSaturationBar.isEnabled();
+        boolean showPreview = mm.saturationOverlay.showFoodPreview.isEnabled() && foodComp != null;
+        boolean showNum = mm.saturationOverlay.showNumericBadge.isEnabled();
+        if (!showBar && !showPreview && !showNum) return;
+
+        long vg = engine.handle();
+        float barW = 86f;
+        float barH = 5.5f;
+        float baseY = mm.customHotbar.isEnabled() ? (screenH - 64f) : (screenH - 52f);
+        float baseX = screenW * 0.5f + 8f;
+        int satCol = mm.saturationOverlay.color.getValue();
+
+        float satRatio = Math.max(0f, Math.min(1f, sat / 20f));
+        float foodRatio = Math.max(0f, Math.min(1f, food / 20f));
+
+        if (showBar || showPreview) {
+            Render2D.drawRoundedRect(vg, baseX, baseY, barW, barH, 2.75f, AetherPalette.withAlpha(palette.surfaceContainer, 195));
+            Render2D.drawRoundedOutline(vg, baseX, baseY, barW, barH, 2.75f, 0.7f, palette.outline);
+
+            // Base food fill (subtle)
+            if (foodRatio > 0.01f) {
+                Render2D.drawRoundedRect(vg, baseX + 0.5f, baseY + 0.5f, (barW - 1f) * foodRatio, barH - 1f, 2.2f,
+                        AetherPalette.withAlpha(0xFF94A3B8, 70));
+            }
+            // Active saturation bar
+            if (showBar && satRatio > 0.01f) {
+                Render2D.drawRoundedRect(vg, baseX + 0.5f, baseY + 0.5f, (barW - 1f) * satRatio, barH - 1f, 2.2f,
+                        AetherPalette.withAlpha(satCol, 225));
+            }
+            // Pulsing preview for held food
+            if (showPreview && foodComp != null) {
+                float pulse = 0.45f + 0.55f * (float) Math.sin(globalTime * mm.saturationOverlay.pulseSpeed.asFloat() * 3.0);
+                float nextFood = Math.min(20f, food + foodComp.nutrition());
+                float nextSat = Math.min(nextFood, sat + foodComp.saturation());
+                float previewRatio = Math.max(satRatio, Math.min(1f, nextSat / 20f));
+                if (previewRatio > satRatio + 0.005f) {
+                    float px = baseX + 0.5f + (barW - 1f) * satRatio;
+                    float pw = (barW - 1f) * (previewRatio - satRatio);
+                    Render2D.drawRoundedRect(vg, px, baseY + 0.5f, pw, barH - 1f, 1.8f,
+                            AetherPalette.withAlpha(0xFF34D399, Math.round(185f * pulse)));
+                }
+            }
+        }
+
+        if (showNum) {
+            String txt = String.format(Locale.ROOT, "%.1f", sat);
+            if (showPreview && foodComp != null) {
+                txt += String.format(Locale.ROOT, " (+%d)", foodComp.nutrition());
+            }
+            Render2D.drawTextBold(vg, txt, baseX + barW, baseY - 4f, 7.6f, satCol,
+                    NanoVG.NVG_ALIGN_RIGHT | NanoVG.NVG_ALIGN_BOTTOM);
         }
     }
 
@@ -4286,28 +5175,28 @@ public final class VisualRenderer {
         if (display == null) return;
 
         long vg = engine.handle();
+        float miningBump = (mm.blockOverlay.isEnabled() && mm.blockOverlay.showBreak.isEnabled() && readBreakProgress(mc) > 0.01f) ? 18f : 0f;
         float cx = screenW * 0.5f;
-        float cy = screenH * 0.5f + mm.hpFocus.offsetY.asFloat();
+        float cy = screenH * 0.5f + mm.hpFocus.offsetY.asFloat() + miningBump;
         float maxHp = Math.max(1f, display.getMaxHealth());
         float hp = Math.max(0f, display.getHealth());
         float ratio = Math.min(1f, hp / maxHp);
         int hpCol = ratio > 0.55f ? 0xFF22C55E : (ratio > 0.25f ? 0xFFF59E0B : 0xFFEF4444);
 
         if ("Дуга".equals(mm.hpFocus.style.getValue())) {
-            float rad = mm.hpFocus.offsetY.asFloat();
+            float rad = mm.hpFocus.offsetY.asFloat() + miningBump;
             Render2D.drawArc(vg, cx, screenH * 0.5f, rad, 2.5f, (float) (Math.PI * 0.2), (float) (Math.PI * 0.6 * ratio), hpCol);
-            Render2D.drawTextBold(vg, String.format(java.util.Locale.ROOT, "%.1f", hp), cx, cy + 8f, 8.5f,
+            Render2D.drawTextBold(vg, String.format(Locale.ROOT, "%.1f", hp), cx, cy + 8f, 8.5f,
                     hpCol, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
         } else {
             float pw = 88f;
             float ph = 18f;
             float px = cx - pw * 0.5f;
-            Render2D.drawLiquidGlassPanel(engine, px, cy, pw, ph, ph * 0.5f, screenW, screenH, palette,
-                    mm.hpFocus.opacity.asFloat(), -999f, -999f, 0f);
+            Render2D.drawHudGlass(engine, px, cy, pw, ph, ph * 0.5f, screenW, screenH, palette, mm.hpFocus.opacity.asFloat());
             float barW = pw - 34f;
             Render2D.drawRoundedRect(vg, px + 7f, cy + ph * 0.5f - 2.5f, barW, 5f, 2.5f, 0x66000000);
             Render2D.drawRoundedRect(vg, px + 7f, cy + ph * 0.5f - 2.5f, barW * ratio, 5f, 2.5f, hpCol);
-            Render2D.drawTextBold(vg, String.format(java.util.Locale.ROOT, "%.0f", hp), px + pw - 8f, cy + ph * 0.5f, 8.5f,
+            Render2D.drawTextBold(vg, String.format(Locale.ROOT, "%.0f", hp), px + pw - 8f, cy + ph * 0.5f, 8.5f,
                     palette.onSurface, NanoVG.NVG_ALIGN_RIGHT | NanoVG.NVG_ALIGN_MIDDLE);
         }
     }

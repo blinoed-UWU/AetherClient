@@ -23,7 +23,7 @@ public final class DamageVignetteModule extends Module {
     public final BooleanSetting heartbeatSound = addSetting(new BooleanSetting("heartbeat", "Звук сердцебиения", true).withEn("Heartbeat Sound"));
 
     public DamageVignetteModule() {
-        super("damage_vignette", "Виньетка урона", "Мягкая пульсирующая кинематографическая виньетка краёв экрана при уроне и критическом HP", Category.COMBAT);
+        super("damage_vignette", "Виньетка урона", "Мягкая пульсирующая кинематографическая виньетка краёв экрана при уроне и критическом HP", Category.PLAYER);
         setEn("Damage Vignette", "Soft pulsing cinematic edge glow on damage and critical health with custom colors");
     }
 }

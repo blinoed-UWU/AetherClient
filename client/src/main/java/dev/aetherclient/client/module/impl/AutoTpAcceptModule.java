@@ -2,6 +2,7 @@ package dev.aetherclient.client.module.impl;
 
 import dev.aetherclient.client.audio.SoundEngine;
 import dev.aetherclient.client.friend.FriendsManager;
+import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.Category;
 import dev.aetherclient.client.module.Module;
 import dev.aetherclient.client.module.setting.BooleanSetting;
@@ -13,8 +14,8 @@ import net.minecraft.client.MinecraftClient;
 import java.util.Locale;
 
 /**
- * Auto TpAccept ("Авто-принятие телепорта").
- * Automatically accepts incoming teleport requests, optionally filtering only for friends.
+ * Automatically accepts incoming teleport requests via ChatHud.addMessage hook
+ * (immune to 100-message chat cap) with strict word-boundary friend matching.
  */
 public final class AutoTpAcceptModule extends Module {
     public final BooleanSetting onlyFriends = addSetting(
@@ -37,7 +38,7 @@ public final class AutoTpAcceptModule extends Module {
     private long lastAcceptTime = 0L;
 
     public AutoTpAcceptModule() {
-        super("auto_tp_accept", "Авто-телепорт (TpAccept)", "Автоматически принимает запросы на телепортацию от друзей с настраиваемой задержкой", Category.COMBAT);
+        super("auto_tp_accept", "Авто-телепорт (TpAccept)", "Автоматически принимает запросы на телепортацию от друзей с настраиваемой задержкой", Category.UTILITY);
         setEn("Auto TpAccept", "Automatically accepts teleport requests from friends with configurable delay");
     }
 
@@ -67,7 +68,7 @@ public final class AutoTpAcceptModule extends Module {
             FriendsManager fm = FriendsManager.get();
             if (fm != null) {
                 for (String friend : fm.getFriends()) {
-                    if (friend != null && !friend.isBlank() && lower.contains(friend.toLowerCase(Locale.ROOT))) {
+                    if (friend != null && !friend.isBlank() && containsWholeWord(lower, friend.toLowerCase(Locale.ROOT))) {
                         isFromFriend = true;
                         break;
                     }
@@ -82,11 +83,14 @@ public final class AutoTpAcceptModule extends Module {
         long delay = (long) delayMs.asFloat();
         String cmd = command.getValue();
 
-        new Thread(() -> {
+        Thread t = new Thread(() -> {
             if (delay > 0) {
                 try {
                     Thread.sleep(delay);
-                } catch (InterruptedException ignored) {}
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
             }
             mc.execute(() -> {
                 if (mc.player != null && mc.getNetworkHandler() != null) {
@@ -94,13 +98,32 @@ public final class AutoTpAcceptModule extends Module {
                     mc.getNetworkHandler().sendChatCommand(cleanCmd);
 
                     if (playSound.isEnabled()) {
-                        SoundEngine.get().playClick(mc, true, 1.3f);
+                        SoundEngine.get().playClick(mc, true, 0.8f);
                     }
                     if (notify.isEnabled()) {
-                        ToastManager.get().push("TpAccept", "Запрос телепорта принят (" + cmd + ")", 0xFF10B981);
+                        ToastManager.get().push("TpAccept",
+                                I18n.tr("Запрос принят (", "Accepted (") + cmd + ")", 0xFF10B981);
                     }
                 }
             });
-        }, "Aether-AutoTpAccept").start();
+        }, "Aether-AutoTpAccept");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static boolean containsWholeWord(String haystack, String needle) {
+        int idx = haystack.indexOf(needle);
+        while (idx >= 0) {
+            boolean leftOk = idx == 0 || !isNameChar(haystack.charAt(idx - 1));
+            int end = idx + needle.length();
+            boolean rightOk = end >= haystack.length() || !isNameChar(haystack.charAt(end));
+            if (leftOk && rightOk) return true;
+            idx = haystack.indexOf(needle, idx + 1);
+        }
+        return false;
+    }
+
+    private static boolean isNameChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_';
     }
 }

@@ -24,6 +24,7 @@ public abstract class Module {
     private final KeybindSetting keybind;
 
     private boolean enabled;
+    public boolean favorite;
     public float toggleAnim;
     public float hoverAnim;
     public float expandAnim;

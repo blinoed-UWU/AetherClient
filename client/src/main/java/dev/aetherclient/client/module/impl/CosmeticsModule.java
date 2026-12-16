@@ -54,7 +54,7 @@ public final class CosmeticsModule extends Module {
     public final BooleanSetting pulse = addSetting(new BooleanSetting("pulse", "Пульсация", true).withEn("Pulse"));
 
     public CosmeticsModule() {
-        super("cosmetics", "Косметика", "Премиум 3D косметика: крылья ангела/демона/дракона, рога, хвост, ушки, нимб, плащ и ауры", Category.VISUAL);
+        super("cosmetics", "Косметика", "Премиум 3D косметика: крылья ангела/демона/дракона, рога, хвост, ушки, нимб, плащ и ауры", Category.PLAYER);
         setEn("Cosmetics", "Premium 3D cosmetics: wings, horns, dragon tail, ears, halo, cape and auras");
     }
 }

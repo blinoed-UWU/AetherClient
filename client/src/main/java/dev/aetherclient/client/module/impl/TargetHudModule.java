@@ -33,7 +33,7 @@ public final class TargetHudModule extends Module {
     public final NumberSetting holdSeconds = addSetting(new NumberSetting("hold_seconds", "Удержание (с)", 2.5, 0.5, 6.0, 0.5).withEn("Hold Time (s)"));
 
     public TargetHudModule() {
-        super("targethud", "Target HUD", "Информативная карточка цели: на экране или над целью", Category.COMBAT);
+        super("targethud", "Target HUD", "Информативная карточка цели: на экране или над целью", Category.HUD);
         setEn("Target HUD", "Informative target card: on-screen or anchored to entity");
         setEnabled(true);
     }

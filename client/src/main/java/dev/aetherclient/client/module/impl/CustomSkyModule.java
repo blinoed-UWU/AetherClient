@@ -25,7 +25,7 @@ public final class CustomSkyModule extends Module {
     public final NumberSetting sunMoonScale = addSetting(new NumberSetting("sun_moon_scale", "Масштаб светил", 1.0, 0.5, 3.0, 0.1).withEn("Sun & Moon Scale"));
 
     public CustomSkyModule() {
-        super("custom_sky", "Кастомное небо", "Атмосферные космические градиенты, северное сияние, кометы и мерцающие звезды", Category.VISUAL);
+        super("custom_sky", "Кастомное небо", "Атмосферные космические градиенты, северное сияние, кометы и мерцающие звезды", Category.WORLD);
         setEn("Custom Sky", "Atmospheric celestial gradients, auroras, shooting stars and twinkling cosmos");
     }
 

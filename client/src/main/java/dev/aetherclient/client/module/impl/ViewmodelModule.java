@@ -26,7 +26,7 @@ public final class ViewmodelModule extends Module {
     public final NumberSetting swingMultiplier = addSetting(new NumberSetting("swing_mult", "Множитель взмаха", 1.0, 0.2, 2.0, 0.05).withEn("Swing Multiplier"));
 
     public ViewmodelModule() {
-        super("viewmodel", "Позиция рук", "Кастомизация позиции, угла и масштаба рук и предметов от первого лица с отзеркаливанием и раздельной настройкой", Category.VISUAL);
+        super("viewmodel", "Позиция рук", "Кастомизация позиции, угла и масштаба рук и предметов от первого лица с отзеркаливанием и раздельной настройкой", Category.PLAYER);
         setEn("Viewmodel", "Custom 1st-person hand position, rotation and item scale with mirrored and separate hand controls");
     }
 }

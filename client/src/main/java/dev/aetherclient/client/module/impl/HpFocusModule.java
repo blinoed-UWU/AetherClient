@@ -20,7 +20,7 @@ public final class HpFocusModule extends Module {
     public final NumberSetting opacity = addSetting(new NumberSetting("opacity", "Прозрачность", 0.78, 0.3, 0.95, 0.05).withEn("Opacity"));
 
     public HpFocusModule() {
-        super("hp_focus", "HP Фокус", "Аккуратный индикатор здоровья цели или низкого HP прямо под прицелом", Category.HUD);
+        super("hp_focus", "HP Фокус", "Аккуратный индикатор здоровья цели или низкого HP прямо под прицелом", Category.PLAYER);
         setEn("HP Focus", "Clean Liquid Glass health indicator beneath the crosshair for targets or low HP");
     }
 }

@@ -37,7 +37,7 @@ public final class CrosshairModule extends Module {
     public final NumberSetting rainbowSpeed = addSetting(new NumberSetting("rainbow_speed", "Скорость радуги", 1.0, 0.2, 4.0, 0.1).withEn("Rainbow Speed"));
 
     public CrosshairModule() {
-        super("crosshair", "Прицел", "Кастомный киберспортивный прицел с хитмаркером, отдачей, обводкой и динамическим разбросом", Category.VISUAL);
+        super("crosshair", "Прицел", "Кастомный киберспортивный прицел с хитмаркером, отдачей, обводкой и динамическим разбросом", Category.HUD);
         setEn("Crosshair", "Custom esports crosshair with hitmarker, attack recoil, black outline and dynamic spread");
     }
 }

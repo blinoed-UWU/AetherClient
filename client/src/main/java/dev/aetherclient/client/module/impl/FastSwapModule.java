@@ -55,7 +55,7 @@ public final class FastSwapModule extends Module {
     private String lastSwapped = null;
 
     public FastSwapModule() {
-        super("fast_swap", "Быстрый свап", "Переключение между 2 предметами в левую руку или хотбар по 1 кнопке", Category.COMBAT);
+        super("fast_swap", "Быстрый свап", "Переключение между 2 предметами в левую руку или хотбар по 1 кнопке", Category.UTILITY);
         setEn("Fast Swap", "Toggle between 2 items in offhand or hotbar with one key");
     }
 

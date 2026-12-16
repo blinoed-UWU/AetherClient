@@ -1,9 +1,11 @@
 package dev.aetherclient.client.hud.impl;
 
 import dev.aetherclient.client.hud.HudElement;
+import dev.aetherclient.client.module.Category;
 import dev.aetherclient.client.module.Module;
 import dev.aetherclient.client.module.ModuleManager;
 import dev.aetherclient.client.module.impl.HudModule;
+import dev.aetherclient.client.module.setting.NumberSetting;
 import dev.aetherclient.client.render.NanoVgEngine;
 import dev.aetherclient.client.render.Render2D;
 import dev.aetherclient.client.theme.AetherPalette;
@@ -11,20 +13,23 @@ import net.minecraft.client.MinecraftClient;
 import org.lwjgl.nanovg.NanoVG;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
+/**
+ * Animated active-module list using primitive zero-allocation sorting, lightweight HUD glass,
+ * and optional hiding of system/HUD modules so the list stays clean and minimalist.
+ */
 public final class ArrayListHud extends HudElement {
     private final ModuleManager moduleManager;
     private final HudModule hudModule;
 
-    // Per-frame scratch state for ArrayListHud: allocated once, reused every frame.
-    private final java.util.List<Module> scratchItems = new ArrayList<>();
-    private final java.util.List<Module> sortedScratch = new ArrayList<>();
-    private float[] scratchWidths = new float[16];
+    private final List<Module> scratchItems = new ArrayList<>();
+    private final List<Module> sortedScratch = new ArrayList<>();
+    private float[] scratchWidths = new float[32];
+    private int[] orderScratch = new int[32];
 
     public ArrayListHud(ModuleManager moduleManager, HudModule hudModule) {
-        super("arraylist", "Список модулей", 0.985f, 0.02f);
+        super("arraylist", "Список модулей", 0.988f, 0.018f);
         setTitleEn("Module List");
         this.moduleManager = moduleManager;
         this.hudModule = hudModule;
@@ -38,6 +43,25 @@ public final class ArrayListHud extends HudElement {
     }
 
     @Override
+    public void setActive(boolean enabled) {
+        hudModule.arrayList.setValue(enabled);
+    }
+
+    @Override
+    public NumberSetting getScaleSetting() {
+        return hudModule.scaleArrayList;
+    }
+
+    private boolean isListed(Module m) {
+        if (m == moduleManager.clickGui || m == moduleManager.hud) return false;
+        if (hudModule.hideSystemModules.isEnabled()) {
+            Category c = m.getCategory();
+            if (c == Category.CLIENT || c == Category.HUD) return false;
+        }
+        return true;
+    }
+
+    @Override
     public void prepareSize(MinecraftClient mc, NanoVgEngine engine) {
         long vg = engine.handle();
         float maxW = 0f;
@@ -46,7 +70,7 @@ public final class ArrayListHud extends HudElement {
         float rowGap = 2.5f;
         int count = 0;
         for (Module m : moduleManager.getModules()) {
-            if (m == moduleManager.clickGui) continue;
+            if (!isListed(m)) continue;
             if (m.isEnabled() || m.toggleAnim > 0.02f) {
                 maxW = Math.max(maxW, measureModuleWidth(vg, m));
                 float anim = m.toggleAnim > 0.02f ? m.toggleAnim : (m.isEnabled() ? 1f : 0f);
@@ -70,11 +94,10 @@ public final class ArrayListHud extends HudElement {
             float x, float y, float screenW, float screenH, boolean editMode, float dt
     ) {
         long vg = engine.handle();
-        // Reused scratch list: no per-frame ArrayList allocation.
         List<Module> items = this.scratchItems;
         items.clear();
         for (Module m : moduleManager.getModules()) {
-            if (m == moduleManager.clickGui) continue;
+            if (!isListed(m)) continue;
             float target = m.isEnabled() ? 1f : 0f;
             m.toggleAnim += (target - m.toggleAnim) * Math.min(1f, dt * 14f);
             if (m.toggleAnim > 0.02f || (editMode && items.size() < 2)) {
@@ -88,29 +111,38 @@ public final class ArrayListHud extends HudElement {
             return;
         }
 
-        // Measure once per module into a parallel array and sort indices,
-        // instead of O(n log n) NanoVG text measures per frame via a comparator.
         int n = items.size();
-        if (scratchWidths.length < n) scratchWidths = new float[n * 2];
-        Integer[] order = new Integer[n];
+        if (scratchWidths.length < n) {
+            scratchWidths = new float[n * 2];
+            orderScratch = new int[n * 2];
+        }
         for (int i = 0; i < n; i++) {
-            order[i] = i;
+            orderScratch[i] = i;
             scratchWidths[i] = measureModuleWidth(vg, items.get(i));
         }
-        java.util.Arrays.sort(order, (a, b) -> Float.compare(scratchWidths[b], scratchWidths[a]));
+        // Primitive insertion sort descending by width (zero allocations)
+        for (int i = 1; i < n; i++) {
+            int keyIdx = orderScratch[i];
+            float keyW = scratchWidths[keyIdx];
+            int j = i - 1;
+            while (j >= 0 && scratchWidths[orderScratch[j]] < keyW) {
+                orderScratch[j + 1] = orderScratch[j];
+                j--;
+            }
+            orderScratch[j + 1] = keyIdx;
+        }
         List<Module> sorted = this.sortedScratch;
         sorted.clear();
-        for (int i = 0; i < n; i++) sorted.add(items.get(order[i]));
-        items.clear();
-        items.addAll(sorted);
+        for (int i = 0; i < n; i++) sorted.add(items.get(orderScratch[i]));
 
         float maxW = 0f;
         float totalH = 0f;
         float rowH = 19f;
         float rowGap = 2.5f;
         for (int i = 0; i < n; i++) {
-            maxW = Math.max(maxW, scratchWidths[i]);
-            float anim = editMode ? Math.max(0.75f, items.get(i).toggleAnim) : items.get(i).toggleAnim;
+            float w = scratchWidths[orderScratch[i]];
+            if (w > maxW) maxW = w;
+            float anim = editMode ? Math.max(0.75f, sorted.get(i).toggleAnim) : sorted.get(i).toggleAnim;
             totalH += (rowH + rowGap) * anim;
         }
         this.width = Math.max(84f, maxW);
@@ -119,29 +151,28 @@ public final class ArrayListHud extends HudElement {
         boolean alignRight = getNormX() >= 0.5f;
         float curY = y;
 
-        for (Module m : items) {
+        for (int i = 0; i < n; i++) {
+            Module m = sorted.get(i);
             float anim = editMode ? Math.max(0.75f, m.toggleAnim) : m.toggleAnim;
-            float w = measureModuleWidth(vg, m);
+            float w = scratchWidths[orderScratch[i]];
             float rowX = alignRight ? (x + width - w) : x;
-            float slideOffset = alignRight ? (1f - anim) * 15f : -(1f - anim) * 15f;
+            float slideOffset = alignRight ? (1f - anim) * 14f : -(1f - anim) * 14f;
 
             NanoVG.nvgSave(vg);
             NanoVG.nvgGlobalAlpha(vg, Math.max(0f, Math.min(1f, anim)));
-            Render2D.drawLiquidGlassPanel(
-                    engine, rowX + slideOffset, curY, w, rowH, 6.5f, screenW, screenH, palette,
-                    hudModule.glassOpacity.asFloat(), -999f, -999f, 0f
-            );
+            Render2D.drawHudGlass(engine, rowX + slideOffset, curY, w, rowH, 6f, screenW, screenH, palette,
+                    hudModule.glassOpacity.asFloat());
 
-            float accentX = alignRight ? (rowX + slideOffset + w - 2.5f) : (rowX + slideOffset);
-            Render2D.drawRoundedRect(vg, accentX, curY + 3.5f, 2.5f, rowH - 7f, 1.2f, palette.primary);
+            float accentX = alignRight ? (rowX + slideOffset + w - 2.4f) : (rowX + slideOffset);
+            Render2D.drawRoundedRect(vg, accentX, curY + 3.5f, 2.4f, rowH - 7f, 1.2f, palette.primary);
 
             String suffix = m.getDisplaySuffix();
             float textX = rowX + slideOffset + (alignRight ? 7.5f : 9f);
-            Render2D.drawTextBold(vg, m.getName(), textX, curY + rowH * 0.5f + 0.5f, 10.6f,
+            Render2D.drawTextBold(vg, m.getName(), textX, curY + rowH * 0.5f + 0.5f, 10.2f,
                     palette.onSurface, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
             if (!suffix.isEmpty()) {
-                float nameW = Render2D.measureTextBold(vg, m.getName(), 10.6f);
-                Render2D.drawText(vg, suffix, textX + nameW + 5f, curY + rowH * 0.5f + 0.5f, 9.8f,
+                float nameW = Render2D.measureTextBold(vg, m.getName(), 10.2f);
+                Render2D.drawText(vg, suffix, textX + nameW + 5f, curY + rowH * 0.5f + 0.5f, 9.4f,
                         palette.onSurfaceVariant, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
             }
             NanoVG.nvgRestore(vg);
@@ -152,9 +183,9 @@ public final class ArrayListHud extends HudElement {
 
     private float measureModuleWidth(long vg, Module m) {
         String suffix = m.getDisplaySuffix();
-        float w = Render2D.measureTextBold(vg, m.getName(), 10.6f) + 18f;
+        float w = Render2D.measureTextBold(vg, m.getName(), 10.2f) + 18f;
         if (!suffix.isEmpty()) {
-            w += 5f + Render2D.measureText(vg, suffix, 9.8f);
+            w += 5f + Render2D.measureText(vg, suffix, 9.4f);
         }
         return w;
     }

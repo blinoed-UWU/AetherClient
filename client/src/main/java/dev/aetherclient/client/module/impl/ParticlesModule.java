@@ -23,7 +23,7 @@ public final class ParticlesModule extends Module {
     public final BooleanSetting worldSpace = addSetting(new BooleanSetting("world_space", "В 3D пространстве", false).withEn("Render in 3D"));
 
     public ParticlesModule() {
-        super("particles", "Частицы", "Атмосферные парящие частицы, светлячки, снег, боке и сакура на экране и в мире", Category.VISUAL);
+        super("particles", "Частицы", "Атмосферные парящие частицы, светлячки, снег, боке и сакура на экране и в мире", Category.WORLD);
         setEn("Particles", "Ambient floating fireflies, snow, bokeh, sakura and embers on screen and in 3D");
     }
 }

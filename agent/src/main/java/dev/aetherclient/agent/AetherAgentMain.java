@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
@@ -15,6 +17,7 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
@@ -23,19 +26,37 @@ import java.util.jar.JarFile;
  * Uses only JDK classes and separates the permanent LWJGL NanoVG native loader from
  * the reloadable Aether client classloader so unload -> re-inject cycles never violate
  * HotSpot's single-classloader native library rule.
+ * Client initialization is deferred onto Minecraft's render thread via AetherBridge.
  */
 public final class AetherAgentMain {
     private static final String MC_INTERMEDIARY_CLASS = "net.minecraft.class_310";
+    private static final Set<String> REQUIRED_HOOK_CLASSES = Set.of(
+            "net.minecraft.class_1041",
+            "net.minecraft.class_310"
+    );
     private static final Set<String> HOOK_CLASS_NAMES = Set.of(
             "net.minecraft.class_1041",
             "net.minecraft.class_309",
             "net.minecraft.class_312",
             "net.minecraft.class_310",
+            "net.minecraft.class_757",
+            "net.minecraft.class_742",
+            "net.minecraft.class_1297",
+            "net.minecraft.class_1309",
+            "net.minecraft.class_4184",
+            "net.minecraft.class_1937",
+            "net.minecraft.class_4603",
             "net.minecraft.class_329",
+            "net.minecraft.class_337",
             "net.minecraft.class_355",
+            "net.minecraft.class_897",
+            "net.minecraft.class_761",
             "net.minecraft.class_916",
             "net.minecraft.class_759",
-            "net.minecraft.class_9975"
+            "net.minecraft.class_9975",
+            "net.minecraft.class_408",
+            "net.minecraft.class_338",
+            "net.minecraft.class_465"
     );
 
     private static final Object LOCK = new Object();
@@ -47,11 +68,13 @@ public final class AetherAgentMain {
     private static volatile URLClassLoader activeAsmLoader;
     private static volatile Instrumentation savedInstrumentation;
     private static volatile ClassFileTransformer activeTransformer;
+    private static volatile boolean prebootInProgress = false;
 
     private AetherAgentMain() {}
 
     public static void premain(String agentArgs, Instrumentation inst) {
         savedInstrumentation = inst;
+        System.clearProperty("aether.agent.lastError");
         System.setProperty("aether.agent.loaded", "true");
         try {
             synchronized (LOCK) {
@@ -60,36 +83,44 @@ public final class AetherAgentMain {
                     attachLocked(agentArgs, inst, mcClass);
                     return;
                 }
-                Path workDir = ensureExtractedPayloads();
+                prebootInProgress = true;
+                Path workDir = ensureExtractedPayloads(agentArgs);
                 Class<?> bridgeClass = ensureBridgeAndTransformer(inst, workDir);
 
                 Thread bootThread = new Thread(() -> {
                     long deadlineNanos = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
-                    while (System.nanoTime() < deadlineNanos) {
-                        try {
-                            Class<?> loadedMc = findMinecraftClass(inst);
-                            if (loadedMc != null) {
-                                synchronized (LOCK) {
-                                    bootClientLocked(agentArgs, loadedMc.getClassLoader(), workDir, bridgeClass);
+                    try {
+                        while (System.nanoTime() < deadlineNanos) {
+                            try {
+                                Class<?> loadedMc = findMinecraftClass(inst);
+                                if (loadedMc != null) {
+                                    synchronized (LOCK) {
+                                        scheduleClientBootLocked(agentArgs, loadedMc.getClassLoader(), workDir, bridgeClass);
+                                    }
+                                    return;
                                 }
+                                Thread.sleep(150L);
+                            } catch (InterruptedException ie) {
+                                Thread.currentThread().interrupt();
+                                return;
+                            } catch (Throwable t) {
+                                recordLastError(t);
+                                System.err.println("[AetherAgent] Deferred premain bootstrap failed:");
+                                t.printStackTrace(System.err);
                                 return;
                             }
-                            Thread.sleep(100L);
-                        } catch (InterruptedException ie) {
-                            Thread.currentThread().interrupt();
-                            return;
-                        } catch (Throwable t) {
-                            System.err.println("[AetherAgent] Deferred premain bootstrap failed:");
-                            t.printStackTrace(System.err);
-                            return;
                         }
+                        System.err.println("[AetherAgent] Timed out waiting for net.minecraft.class_310 during premain");
+                    } finally {
+                        prebootInProgress = false;
                     }
-                    System.err.println("[AetherAgent] Timed out waiting for net.minecraft.class_310 during premain");
                 }, "Aether-PreBoot");
                 bootThread.setDaemon(true);
                 bootThread.start();
             }
         } catch (Throwable t) {
+            prebootInProgress = false;
+            recordLastError(t);
             t.printStackTrace(System.err);
             throw new RuntimeException("AetherAgent premain setup failed: " + t.getMessage(), t);
         }
@@ -97,9 +128,13 @@ public final class AetherAgentMain {
 
     public static void agentmain(String agentArgs, Instrumentation inst) {
         savedInstrumentation = inst;
+        System.clearProperty("aether.agent.lastError");
         System.setProperty("aether.agent.loaded", "true");
         try {
             synchronized (LOCK) {
+                if (prebootInProgress) {
+                    return;
+                }
                 Class<?> mcClass = findMinecraftClass(inst);
                 if (mcClass == null) {
                     throw new IllegalStateException("Minecraft 1.21.11 class_310 is not loaded in target JVM");
@@ -107,6 +142,7 @@ public final class AetherAgentMain {
                 attachLocked(agentArgs, inst, mcClass);
             }
         } catch (Throwable t) {
+            recordLastError(t);
             t.printStackTrace(System.err);
             throw new RuntimeException("AetherAgent injection failed: " + t.getMessage(), t);
         }
@@ -117,15 +153,16 @@ public final class AetherAgentMain {
         if (existingBridge != null && (boolean) existingBridge.getMethod("isInitialized").invoke(null)) {
             return;
         }
-        Path workDir = ensureExtractedPayloads();
+        Path workDir = ensureExtractedPayloads(agentArgs);
         Class<?> bridgeClass = ensureBridgeAndTransformer(inst, workDir);
-        bootClientLocked(agentArgs, mcClass.getClassLoader(), workDir, bridgeClass);
+        scheduleClientBootLocked(agentArgs, mcClass.getClassLoader(), workDir, bridgeClass);
     }
 
     private static Class<?> ensureBridgeAndTransformer(Instrumentation inst, Path workDir) throws Exception {
         Class<?> bridgeClass = findBridgeClass();
         if (bridgeClass == null) {
             Path bridgeJar = workDir.resolve("aether-bridge.jar");
+            bridgeJar.toFile().deleteOnExit();
             inst.appendToBootstrapClassLoaderSearch(new JarFile(bridgeJar.toFile()));
             bridgeClass = Class.forName("dev.aetherclient.bridge.AetherBridge", true, null);
         }
@@ -138,7 +175,12 @@ public final class AetherAgentMain {
         return bridgeClass;
     }
 
-    private static void bootClientLocked(
+    /**
+     * Loads the client classloader and defers AetherClientMain.bootstrap() onto Minecraft's
+     * render thread (first Window.swapBuffers frame) so MinecraftClient.getInstance() and the
+     * OpenGL context are guaranteed to exist without cross-thread races.
+     */
+    private static void scheduleClientBootLocked(
             String agentArgs,
             ClassLoader knotLoader,
             Path workDir,
@@ -150,6 +192,10 @@ public final class AetherAgentMain {
         }
 
         // Keep LWJGL NanoVG + natives in a single JVM-lifetime classloader so unload -> re-inject works cleanly
+        ClassLoader sharedNvg = loadSharedNanovgLoader();
+        if (sharedNvg instanceof URLClassLoader ucl) {
+            nanovgLoader = ucl;
+        }
         if (nanovgLoader == null) {
             List<URL> nvgUrls = new ArrayList<>();
             nvgUrls.add(workDir.resolve("lwjgl-nanovg.jar").toUri().toURL());
@@ -162,6 +208,7 @@ public final class AetherAgentMain {
                 }
             }
             nanovgLoader = new URLClassLoader(nvgUrls.toArray(URL[]::new), knotLoader);
+            storeSharedNanovgLoader(nanovgLoader);
         }
 
         URLClassLoader prevClient = activeClientLoader;
@@ -178,8 +225,30 @@ public final class AetherAgentMain {
         );
         activeClientLoader = clientLoader;
         bridgeClass.getMethod("setUnloadHandler", Runnable.class).invoke(null, (Runnable) AetherAgentMain::onClientUnloaded);
-        Class<?> entry = Class.forName("dev.aetherclient.client.AetherClientMain", true, clientLoader);
-        entry.getMethod("bootstrap", String.class).invoke(null, agentArgs == null ? "" : agentArgs);
+
+        final String safeArgs = agentArgs == null ? "" : agentArgs;
+        final Class<?> entry = Class.forName("dev.aetherclient.client.AetherClientMain", true, clientLoader);
+        final Method bootstrapMethod = entry.getMethod("bootstrap", String.class);
+        final AtomicBoolean booted = new AtomicBoolean(false);
+
+        Class<?> frameHookIface = Class.forName("dev.aetherclient.bridge.AetherBridge$FrameRenderHook", true, null);
+        Object deferredHook = Proxy.newProxyInstance(
+                null,
+                new Class<?>[]{frameHookIface},
+                (proxy, method, args) -> {
+                    if ("onFrameRender".equals(method.getName()) && booted.compareAndSet(false, true)) {
+                        try {
+                            bootstrapMethod.invoke(null, safeArgs);
+                        } catch (Throwable t) {
+                            booted.set(false);
+                            System.err.println("[AetherAgent] Render-thread bootstrap failed:");
+                            t.printStackTrace(System.err);
+                        }
+                    }
+                    return null;
+                }
+        );
+        bridgeClass.getMethod("setFrameRenderHook", frameHookIface).invoke(null, deferredHook);
     }
 
     private static void onClientUnloaded() {
@@ -214,8 +283,12 @@ public final class AetherAgentMain {
                                 toRetransform.add(cls);
                             }
                         }
-                        if (!toRetransform.isEmpty()) {
-                            inst.retransformClasses(toRetransform.toArray(Class[]::new));
+                        for (Class<?> cls : toRetransform) {
+                            try {
+                                inst.retransformClasses(cls);
+                            } catch (Throwable clsErr) {
+                                System.err.println("[AetherAgent] Unhook retransform failed for " + cls.getName() + ": " + clsErr.getMessage());
+                            }
                         }
                     } catch (Throwable t) {
                         System.err.println("[AetherAgent] Class retransformation on unhook failed: " + t.getMessage());
@@ -247,12 +320,12 @@ public final class AetherAgentMain {
                     } catch (IOException ignored) {}
                 }
 
-                // 4. Wipe active client property
+                // 4. Wipe active client & agent properties
                 try {
                     System.clearProperty("aether.client.active");
+                    System.clearProperty("aether.agent.loaded");
                 } catch (Throwable ignored) {}
             }
-            // 6. Force GC to collect all unloaded classes and memory
             System.gc();
             System.gc();
         }, "Aether-UnloadGC");
@@ -277,7 +350,7 @@ public final class AetherAgentMain {
         }
     }
 
-    private static Path ensureExtractedPayloads() throws IOException {
+    private static Path ensureExtractedPayloads(String agentArgs) throws IOException {
         if (extractedDir != null && Files.isDirectory(extractedDir)) {
             return extractedDir;
         }
@@ -285,7 +358,7 @@ public final class AetherAgentMain {
         registerCleanupHook(dir);
 
         try {
-            Path selfJarPath = Path.of(AetherAgentMain.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            Path selfJarPath = resolveAgentJarPath(agentArgs);
             try (JarFile jar = new JarFile(selfJarPath.toFile())) {
                 Enumeration<JarEntry> entries = jar.entries();
                 while (entries.hasMoreElements()) {
@@ -307,6 +380,47 @@ public final class AetherAgentMain {
 
         extractedDir = dir;
         return dir;
+    }
+
+    private static Path resolveAgentJarPath(String agentArgs) throws Exception {
+        if (agentArgs != null && !agentArgs.isBlank()) {
+            for (String part : agentArgs.split(";")) {
+                String trimmed = part.trim();
+                if (trimmed.startsWith("jar=")) {
+                    String raw = trimmed.substring("jar=".length()).trim();
+                    if (!raw.isEmpty()) {
+                        Path candidate = Path.of(raw).toAbsolutePath().normalize();
+                        if (Files.isRegularFile(candidate)) {
+                            return candidate;
+                        }
+                    }
+                }
+            }
+        }
+        return Path.of(AetherAgentMain.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    }
+
+    private static ClassLoader loadSharedNanovgLoader() {
+        try {
+            Class<?> loaderShim = Class.forName("dev.aetherclient.agent.AetherAgentLoader", false, ClassLoader.getSystemClassLoader());
+            return (ClassLoader) loaderShim.getMethod("getSharedNanovgLoader").invoke(null);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void storeSharedNanovgLoader(ClassLoader loader) {
+        try {
+            Class<?> loaderShim = Class.forName("dev.aetherclient.agent.AetherAgentLoader", false, ClassLoader.getSystemClassLoader());
+            loaderShim.getMethod("setSharedNanovgLoader", ClassLoader.class).invoke(null, loader);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void recordLastError(Throwable t) {
+        try {
+            String msg = t.getClass().getSimpleName() + ": " + (t.getMessage() != null ? t.getMessage() : "init error");
+            System.setProperty("aether.agent.lastError", msg);
+        } catch (Throwable ignored) {}
     }
 
     private static void registerCleanupHook(Path dir) {
@@ -349,24 +463,62 @@ public final class AetherAgentMain {
         }
 
         URLClassLoader asmLoader = new URLClassLoader(urls.toArray(URL[]::new), ClassLoader.getPlatformClassLoader());
-        activeAsmLoader = asmLoader;
-        Class<?> transformerClass = Class.forName(
-                "dev.aetherclient.agent.transformer.AetherClassTransformer",
-                true,
-                asmLoader
-        );
-        ClassFileTransformer transformer = (ClassFileTransformer) transformerClass.getConstructor().newInstance();
-        activeTransformer = transformer;
-        inst.addTransformer(transformer, true);
+        ClassFileTransformer transformer = null;
+        try {
+            Class<?> transformerClass = Class.forName(
+                    "dev.aetherclient.agent.transformer.AetherClassTransformer",
+                    true,
+                    asmLoader
+            );
+            transformer = (ClassFileTransformer) transformerClass.getConstructor().newInstance();
+            inst.addTransformer(transformer, true);
 
-        List<Class<?>> toRetransform = new ArrayList<>();
-        for (Class<?> cls : inst.getAllLoadedClasses()) {
-            if (HOOK_CLASS_NAMES.contains(cls.getName()) && inst.isModifiableClass(cls)) {
-                toRetransform.add(cls);
+            List<Class<?>> toRetransform = new ArrayList<>();
+            for (Class<?> cls : inst.getAllLoadedClasses()) {
+                if (HOOK_CLASS_NAMES.contains(cls.getName()) && inst.isModifiableClass(cls)) {
+                    toRetransform.add(cls);
+                }
             }
-        }
-        if (!toRetransform.isEmpty()) {
-            inst.retransformClasses(toRetransform.toArray(Class[]::new));
+            // Retransform required core classes first, then optional visual hooks one-by-one
+            toRetransform.sort((a, b) -> {
+                boolean aReq = REQUIRED_HOOK_CLASSES.contains(a.getName());
+                boolean bReq = REQUIRED_HOOK_CLASSES.contains(b.getName());
+                if (aReq != bReq) return aReq ? -1 : 1;
+                return a.getName().compareTo(b.getName());
+            });
+
+            List<String> failedRequired = new ArrayList<>();
+            int succeeded = 0;
+            for (Class<?> cls : toRetransform) {
+                try {
+                    inst.retransformClasses(cls);
+                    succeeded++;
+                } catch (Throwable clsErr) {
+                    System.err.println("[AetherAgent] Failed to retransform " + cls.getName() + ": " + clsErr);
+                    clsErr.printStackTrace(System.err);
+                    if (REQUIRED_HOOK_CLASSES.contains(cls.getName())) {
+                        failedRequired.add(
+                                cls.getName() + " (" + clsErr.getClass().getSimpleName() + ": " + clsErr.getMessage() + ")"
+                        );
+                    }
+                }
+            }
+            if (!failedRequired.isEmpty()) {
+                throw new IllegalStateException("Required hook classes failed: " + String.join(", ", failedRequired));
+            }
+            System.out.println("[AetherAgent] Retransformed " + succeeded + "/" + toRetransform.size() + " Minecraft classes.");
+            activeAsmLoader = asmLoader;
+            activeTransformer = transformer;
+        } catch (Throwable t) {
+            if (transformer != null) {
+                try {
+                    inst.removeTransformer(transformer);
+                } catch (Throwable ignored) {}
+            }
+            try {
+                asmLoader.close();
+            } catch (IOException ignored) {}
+            throw t;
         }
     }
 }

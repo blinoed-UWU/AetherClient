@@ -16,6 +16,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -24,9 +27,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Pure Java 21 Discord IPC client.
- * Connects directly to Discord Unix Domain Socket (/run/user/UID/discord-ipc-0) on Linux/macOS
- * or Windows Named Pipe (\\.\pipe\discord-ipc-0) with zero JNI native binaries.
- * Built with strict asynchronous timeouts to prevent any game thread freezes on Windows.
+ * Connects to Discord Unix Domain Sockets (native, Flatpak, Snap, /tmp) on Linux/macOS
+ * or Windows Named Pipe (\\.\pipe\discord-ipc-0) with strict timeouts and clean shutdown.
  */
 public final class DiscordIpcClient implements AutoCloseable {
     private static final String DEFAULT_CLIENT_ID = "1311091798826942504";
@@ -37,16 +39,30 @@ public final class DiscordIpcClient implements AutoCloseable {
     private final long startTimestamp = System.currentTimeMillis();
     private long lastConnectAttempt = 0L;
 
-    private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "Aether-DiscordIPC-IO");
-        t.setDaemon(true);
-        return t;
-    });
+    private static volatile ExecutorService ioExecutor = createExecutor();
 
-    public static void shutdownExecutor() {
+    private static ExecutorService createExecutor() {
+        return Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "Aether-DiscordIPC-IO");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    public static synchronized void shutdownExecutor() {
         try {
-            IO_EXECUTOR.shutdownNow();
-        } catch (Throwable ignored) {}
+            if (ioExecutor != null) {
+                ioExecutor.shutdownNow();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static synchronized ExecutorService getExecutor() {
+        if (ioExecutor == null || ioExecutor.isShutdown() || ioExecutor.isTerminated()) {
+            ioExecutor = createExecutor();
+        }
+        return ioExecutor;
     }
 
     public DiscordIpcClient() {
@@ -61,25 +77,22 @@ public final class DiscordIpcClient implements AutoCloseable {
         if (connected.get()) return true;
 
         long now = System.currentTimeMillis();
-        // Cooldown: do not retry faster than every 8 seconds if connection failed
-        if (now - lastConnectAttempt < 8000) {
+        if (now - lastConnectAttempt < 8000L) {
             return false;
         }
         lastConnectAttempt = now;
 
-        Future<Boolean> future = IO_EXECUTOR.submit(() -> {
-            String os = System.getProperty("os.name", "").toLowerCase();
+        Future<Boolean> future = getExecutor().submit(() -> {
+            String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
             if (os.contains("win")) {
                 return connectWindows();
-            } else {
-                return connectUnix();
             }
+            return connectUnix();
         });
 
         try {
-            // Strict 1500ms timeout for connection handshake so game never hangs
             return future.get(1500, TimeUnit.MILLISECONDS);
-        } catch (Throwable t) {
+        } catch (Throwable ignored) {
             future.cancel(true);
             closeQuietly();
             return false;
@@ -87,15 +100,25 @@ public final class DiscordIpcClient implements AutoCloseable {
     }
 
     private boolean connectUnix() {
-        String uid = System.getenv("XDG_RUNTIME_DIR");
-        Path runtimeDir = (uid != null && !uid.isBlank()) ? Paths.get(uid) : Paths.get("/tmp");
+        List<Path> dirs = new ArrayList<>();
+        String xdg = System.getenv("XDG_RUNTIME_DIR");
+        if (xdg != null && !xdg.isBlank()) {
+            Path rt = Paths.get(xdg);
+            dirs.add(rt);
+            dirs.add(rt.resolve("app/com.discordapp.Discord"));
+            dirs.add(rt.resolve("app/com.discordapp.DiscordCanary"));
+            dirs.add(rt.resolve("snap.discord"));
+        }
+        String tmpDir = System.getenv("TMPDIR");
+        if (tmpDir != null && !tmpDir.isBlank()) {
+            dirs.add(Paths.get(tmpDir));
+        }
+        dirs.add(Paths.get("/tmp"));
 
-        for (int i = 0; i < 10; i++) {
-            Path sockPath = runtimeDir.resolve("discord-ipc-" + i);
-            if (!Files.exists(sockPath)) {
-                sockPath = Paths.get("/tmp/discord-ipc-" + i);
-            }
-            if (Files.exists(sockPath)) {
+        for (Path dir : dirs) {
+            for (int i = 0; i < 10; i++) {
+                Path sockPath = dir.resolve("discord-ipc-" + i);
+                if (!Files.exists(sockPath)) continue;
                 try {
                     UnixDomainSocketAddress address = UnixDomainSocketAddress.of(sockPath);
                     SocketChannel sc = SocketChannel.open(StandardProtocolFamily.UNIX);
@@ -112,7 +135,7 @@ public final class DiscordIpcClient implements AutoCloseable {
                         connected.set(true);
                         return true;
                     }
-                } catch (Throwable t) {
+                } catch (Throwable ignored) {
                     closeQuietly();
                 }
             }
@@ -123,7 +146,7 @@ public final class DiscordIpcClient implements AutoCloseable {
     private boolean connectWindows() {
         for (int i = 0; i < 10; i++) {
             File pipeFile = new File("\\\\.\\pipe\\discord-ipc-" + i);
-            if (!pipeFile.exists()) continue; // Skip non-existent pipes immediately without blocking
+            if (!pipeFile.exists()) continue;
             try {
                 RandomAccessFile raf = new RandomAccessFile(pipeFile, "rw");
                 this.channel = raf.getChannel();
@@ -138,7 +161,7 @@ public final class DiscordIpcClient implements AutoCloseable {
                     connected.set(true);
                     return true;
                 }
-            } catch (Throwable t) {
+            } catch (Throwable ignored) {
                 closeQuietly();
             }
         }
@@ -146,10 +169,9 @@ public final class DiscordIpcClient implements AutoCloseable {
     }
 
     public synchronized void updatePresence(String details, String state, String serverIp) {
-        if (!connected.get()) {
-            if (!connect()) return;
+        if (!connected.get() && !connect()) {
+            return;
         }
-
         try {
             JsonObject activity = new JsonObject();
             if (details != null && !details.isBlank()) {
@@ -159,12 +181,10 @@ public final class DiscordIpcClient implements AutoCloseable {
                 activity.addProperty("state", state);
             }
 
-            // Elapsed playtime
             JsonObject timestamps = new JsonObject();
             timestamps.addProperty("start", startTimestamp);
             activity.add("timestamps", timestamps);
 
-            // Assets (Avatar and logo)
             JsonObject assets = new JsonObject();
             assets.addProperty("large_image", "aether");
             assets.addProperty("large_text", "AetherClient 1.21.11");
@@ -172,7 +192,6 @@ public final class DiscordIpcClient implements AutoCloseable {
             assets.addProperty("small_text", "@shadowwtls");
             activity.add("assets", assets);
 
-            // Telegram channel link button
             JsonArray buttons = new JsonArray();
             JsonObject tgBtn = new JsonObject();
             tgBtn.addProperty("label", "Telegram Канал");
@@ -190,7 +209,8 @@ public final class DiscordIpcClient implements AutoCloseable {
             root.addProperty("nonce", String.valueOf(System.nanoTime()));
 
             sendPacket(1, root.toString());
-        } catch (Throwable t) {
+            drainReplyQuietly();
+        } catch (Throwable ignored) {
             connected.set(false);
             closeQuietly();
         }
@@ -206,7 +226,25 @@ public final class DiscordIpcClient implements AutoCloseable {
             root.add("args", args);
             root.addProperty("nonce", String.valueOf(System.nanoTime()));
             sendPacket(1, root.toString());
-        } catch (Throwable ignored) {}
+            drainReplyQuietly();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void drainReplyQuietly() {
+        if (!(channel instanceof SocketChannel sc)) return;
+        try {
+            sc.configureBlocking(false);
+            try {
+                ByteBuffer sink = ByteBuffer.allocate(2048);
+                while (sc.read(sink) > 0) {
+                    sink.clear();
+                }
+            } finally {
+                sc.configureBlocking(true);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void sendPacket(int op, String json) throws IOException {
@@ -230,7 +268,7 @@ public final class DiscordIpcClient implements AutoCloseable {
             if (read == -1) return null;
         }
         header.flip();
-        int op = header.getInt();
+        header.getInt(); // op
         int length = header.getInt();
         if (length < 0 || length > 65536) return null;
 
@@ -251,14 +289,21 @@ public final class DiscordIpcClient implements AutoCloseable {
             if (channel != null) {
                 channel.close();
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        }
         channel = null;
     }
 
     @Override
     public synchronized void close() {
+        if (connected.get() && channel != null && channel.isOpen()) {
+            clearPresence();
+            try {
+                sendPacket(2, "{}"); // Clean Discord IPC CLOSE frame
+            } catch (Throwable ignored) {
+            }
+        }
         connected.set(false);
-        clearPresence();
         closeQuietly();
     }
 }

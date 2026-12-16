@@ -29,7 +29,9 @@ data class JvmProcessInfo(
     val title: String,
     val subtitle: String,
     val isMinecraft: Boolean,
-    val hasPreAgent: Boolean = false
+    val hasPreAgent: Boolean = false,
+    val mcVersion: String = "",
+    val isCompatible12111: Boolean = true
 )
 
 data class GameInstanceInfo(
@@ -40,7 +42,24 @@ data class GameInstanceInfo(
     val instanceDirPath: String,
     val mcVersion: String,
     val isFabric: Boolean,
-    val isCompatible: Boolean
+    val isCompatible: Boolean,
+    val launcherCommand: List<String> = listOf(launcherBinary)
+)
+
+data class ClientProfileItem(
+    val name: String,
+    val isActive: Boolean,
+    val enabledCount: Int,
+    val modifiedLabel: String
+)
+
+data class DiagnosticCheckItem(
+    val titleRu: String,
+    val titleEn: String,
+    val detailRu: String,
+    val detailEn: String,
+    val ok: Boolean,
+    val warning: Boolean = false
 )
 
 data class BootstrapState(

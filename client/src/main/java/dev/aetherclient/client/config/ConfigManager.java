@@ -2,48 +2,71 @@ package dev.aetherclient.client.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.aetherclient.client.hud.HudElement;
 import dev.aetherclient.client.module.Module;
 import dev.aetherclient.client.module.ModuleManager;
+import dev.aetherclient.client.module.impl.WaypointsModule;
 import dev.aetherclient.client.module.setting.BooleanSetting;
 import dev.aetherclient.client.module.setting.ColorSetting;
 import dev.aetherclient.client.module.setting.KeybindSetting;
 import dev.aetherclient.client.module.setting.ModeSetting;
 import dev.aetherclient.client.module.setting.NumberSetting;
 import dev.aetherclient.client.module.setting.Setting;
+import net.minecraft.item.Item;
+import net.minecraft.item.Items;
+import net.minecraft.registry.Registries;
+import net.minecraft.util.Identifier;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 /**
- * Syncs theme settings with AetherLoader's loader_settings.json and persists
- * in-game module states, settings, and HUD widget positions to configs/client.json.
+ * Syncs theme settings with AetherLauncher's loader_settings.json and atomically persists
+ * in-game module states, favorites, settings, HUD positions, and waypoints.
  */
 public final class ConfigManager {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final int MAX_DECOMPRESSED_BYTES = 512 * 1024;
 
     private final Path rootDir;
     private final Path loaderStateFile;
     private final Path clientConfigFile;
+    private final Path waypointsFile;
 
     private long lastLoaderModified = -1L;
     private int syncedSeedArgb = 0xFF7C5CFF;
     private boolean syncedDarkMode = true;
     private String syncedLanguage = "RU";
+    private String activeConfigName = "client";
 
     public ConfigManager() {
-        this.rootDir = resolveRootDir();
+        this(resolveRootDir());
+    }
+
+    public ConfigManager(Path rootDir) {
+        this.rootDir = rootDir;
         this.loaderStateFile = rootDir.resolve("loader_settings.json");
         this.clientConfigFile = rootDir.resolve("configs").resolve("client.json");
+        this.waypointsFile = rootDir.resolve("waypoints.json");
     }
 
     public int getSyncedSeedArgb() {
@@ -56,6 +79,10 @@ public final class ConfigManager {
 
     public String getSyncedLanguage() {
         return syncedLanguage;
+    }
+
+    public String getActiveConfigName() {
+        return activeConfigName;
     }
 
     public boolean pollLoaderThemeIfChanged() {
@@ -97,15 +124,24 @@ public final class ConfigManager {
     public void loadClientConfig(ModuleManager moduleManager, List<HudElement> hudElements) {
         pollLoaderThemeIfChanged();
         loadConfigFromFile(clientConfigFile, moduleManager, hudElements);
+        loadWaypoints(moduleManager.waypoints);
+    }
+
+    private static boolean isTransientModule(String id) {
+        return "unhook".equals(id) || "freecam".equals(id);
     }
 
     public JsonObject buildConfigJson(ModuleManager moduleManager, List<HudElement> hudElements) {
         JsonObject root = new JsonObject();
+        root.addProperty("activeConfig", activeConfigName);
+
         JsonObject modsObj = new JsonObject();
         for (Module module : moduleManager.getModules()) {
             JsonObject modJson = new JsonObject();
-            modJson.addProperty("enabled", module.isEnabled());
+            boolean persistEnabled = !isTransientModule(module.getId()) && module.isEnabled();
+            modJson.addProperty("enabled", persistEnabled);
             modJson.addProperty("expanded", module.expanded);
+            modJson.addProperty("favorite", module.favorite);
             JsonObject settingsJson = new JsonObject();
             for (Setting<?> s : module.getSettings()) {
                 switch (s) {
@@ -114,13 +150,25 @@ public final class ConfigManager {
                     case ModeSetting ms -> settingsJson.addProperty(ms.getId(), ms.getValue());
                     case ColorSetting cs -> settingsJson.addProperty(cs.getId(), cs.getValue());
                     case KeybindSetting ks -> settingsJson.addProperty(ks.getId(), ks.getValue());
-                    default -> {}
+                    default -> {
+                    }
                 }
             }
             modJson.add("settings", settingsJson);
             modsObj.add(module.getId(), modJson);
         }
         root.add("modules", modsObj);
+
+        Map<Integer, Item> customPreset = moduleManager.invArranger.getCustomPreset();
+        if (customPreset != null && !customPreset.isEmpty()) {
+            JsonObject presetObj = new JsonObject();
+            for (Map.Entry<Integer, Item> entry : customPreset.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    presetObj.addProperty(String.valueOf(entry.getKey()), Registries.ITEM.getId(entry.getValue()).toString());
+                }
+            }
+            root.add("invArrangerPreset", presetObj);
+        }
 
         JsonObject hudObj = new JsonObject();
         for (HudElement element : hudElements) {
@@ -136,6 +184,13 @@ public final class ConfigManager {
     public boolean applyConfigJson(JsonObject root, ModuleManager moduleManager, List<HudElement> hudElements) {
         if (root == null) return false;
         try {
+            if (root.has("activeConfig") && root.get("activeConfig").isJsonPrimitive()) {
+                String cfg = root.get("activeConfig").getAsString();
+                if (cfg != null && !cfg.isBlank()) {
+                    activeConfigName = cfg;
+                }
+            }
+
             if (root.has("modules") && root.get("modules").isJsonObject()) {
                 JsonObject modsObj = root.getAsJsonObject("modules");
                 for (Module module : moduleManager.getModules()) {
@@ -153,15 +208,43 @@ public final class ConfigManager {
                                 }
                             }
                         }
-                        if (modJson.has("enabled")) {
+                        if (modJson.has("enabled") && !isTransientModule(module.getId())) {
                             module.setEnabled(modJson.get("enabled").getAsBoolean());
                             module.toggleAnim = module.isEnabled() ? 1f : 0f;
+                        } else if (isTransientModule(module.getId())) {
+                            module.setEnabled(false);
+                            module.toggleAnim = 0f;
                         }
                         if (modJson.has("expanded") && modJson.get("expanded").isJsonPrimitive()) {
                             module.expanded = modJson.get("expanded").getAsBoolean();
                         }
+                        if (modJson.has("favorite") && modJson.get("favorite").isJsonPrimitive()) {
+                            module.favorite = modJson.get("favorite").getAsBoolean();
+                        }
                     } catch (Exception ignored) {
                     }
+                }
+            }
+
+            if (root.has("invArrangerPreset") && root.get("invArrangerPreset").isJsonObject()) {
+                JsonObject presetObj = root.getAsJsonObject("invArrangerPreset");
+                Map<Integer, Item> loadedMap = new HashMap<>();
+                for (Map.Entry<String, JsonElement> entry : presetObj.entrySet()) {
+                    try {
+                        int slot = Integer.parseInt(entry.getKey());
+                        if (!entry.getValue().isJsonPrimitive()) continue;
+                        Identifier id = Identifier.tryParse(entry.getValue().getAsString());
+                        if (id != null) {
+                            Item item = Registries.ITEM.get(id);
+                            if (item != null && item != Items.AIR) {
+                                loadedMap.put(slot, item);
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (!loadedMap.isEmpty()) {
+                    moduleManager.invArranger.setCustomPreset(loadedMap);
                 }
             }
 
@@ -184,17 +267,64 @@ public final class ConfigManager {
         }
     }
 
+    public void saveWaypoints(WaypointsModule waypoints) {
+        if (waypoints == null) return;
+        JsonArray arr = new JsonArray();
+        for (WaypointsModule.Waypoint wp : waypoints.getWaypoints()) {
+            JsonObject obj = new JsonObject();
+            obj.addProperty("name", wp.name);
+            obj.addProperty("x", wp.x);
+            obj.addProperty("y", wp.y);
+            obj.addProperty("z", wp.z);
+            obj.addProperty("color", wp.color);
+            obj.addProperty("dimension", wp.dimension);
+            obj.addProperty("worldKey", wp.worldKey != null ? wp.worldKey : "global");
+            obj.addProperty("visible", wp.visible);
+            arr.add(obj);
+        }
+        writeJsonAtomically(waypointsFile, GSON.toJson(arr));
+    }
+
+    public void loadWaypoints(WaypointsModule waypoints) {
+        if (waypoints == null || !Files.exists(waypointsFile)) return;
+        try {
+            String raw = Files.readString(waypointsFile, StandardCharsets.UTF_8);
+            JsonElement parsed = JsonParser.parseString(raw);
+            if (!parsed.isJsonArray()) return;
+            List<WaypointsModule.Waypoint> loaded = new ArrayList<>();
+            for (JsonElement el : parsed.getAsJsonArray()) {
+                if (!el.isJsonObject()) continue;
+                JsonObject obj = el.getAsJsonObject();
+                String name = obj.has("name") ? obj.get("name").getAsString() : "Point";
+                double x = obj.has("x") ? obj.get("x").getAsDouble() : 0.0;
+                double y = obj.has("y") ? obj.get("y").getAsDouble() : 64.0;
+                double z = obj.has("z") ? obj.get("z").getAsDouble() : 0.0;
+                int color = obj.has("color") ? obj.get("color").getAsInt() : 0xFF38BDF8;
+                String dim = obj.has("dimension") ? obj.get("dimension").getAsString() : "minecraft:overworld";
+                String worldKey = obj.has("worldKey") ? obj.get("worldKey").getAsString() : "global";
+                WaypointsModule.Waypoint wp = new WaypointsModule.Waypoint(name, x, y, z, color, dim, worldKey);
+                if (obj.has("visible") && obj.get("visible").isJsonPrimitive()) {
+                    wp.visible = obj.get("visible").getAsBoolean();
+                }
+                loaded.add(wp);
+            }
+            waypoints.loadAll(loaded);
+        } catch (Exception ignored) {
+            backupCorruptFile(waypointsFile);
+        }
+    }
+
     public String exportConfigCode(ModuleManager moduleManager, List<HudElement> hudElements) {
         JsonObject root = buildConfigJson(moduleManager, hudElements);
         String json = GSON.toJson(root);
         try {
-            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
-            try (java.util.zip.GZIPOutputStream gzos = new java.util.zip.GZIPOutputStream(baos)) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (GZIPOutputStream gzos = new GZIPOutputStream(baos)) {
                 gzos.write(json.getBytes(StandardCharsets.UTF_8));
             }
-            return "aether://" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(baos.toByteArray());
-        } catch (Exception e) {
-            return "aether://" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+            return "aether://" + Base64.getUrlEncoder().withoutPadding().encodeToString(baos.toByteArray());
+        } catch (Exception ignored) {
+            return "aether://" + Base64.getUrlEncoder().withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8));
         }
     }
 
@@ -205,16 +335,28 @@ public final class ConfigManager {
             code = code.substring("aether://".length());
         }
         try {
-            byte[] bytes = java.util.Base64.getUrlDecoder().decode(code);
+            byte[] bytes = Base64.getUrlDecoder().decode(code);
+            if (bytes.length > MAX_DECOMPRESSED_BYTES) return false;
             String json;
-            try (java.util.zip.GZIPInputStream gzis = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(bytes))) {
-                json = new String(gzis.readAllBytes(), StandardCharsets.UTF_8);
+            try (GZIPInputStream gzis = new GZIPInputStream(new ByteArrayInputStream(bytes))) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int read;
+                int total = 0;
+                while ((read = gzis.read(buf)) != -1) {
+                    total += read;
+                    if (total > MAX_DECOMPRESSED_BYTES) {
+                        return false;
+                    }
+                    out.write(buf, 0, read);
+                }
+                json = out.toString(StandardCharsets.UTF_8);
             } catch (Exception notGzip) {
                 json = new String(bytes, StandardCharsets.UTF_8);
             }
             JsonObject root = JsonParser.parseString(json).getAsJsonObject();
             return applyConfigJson(root, moduleManager, hudElements);
-        } catch (Exception err) {
+        } catch (Exception ignored) {
             return false;
         }
     }
@@ -226,6 +368,7 @@ public final class ConfigManager {
             JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
             return applyConfigJson(root, moduleManager, hudElements);
         } catch (Exception ignored) {
+            backupCorruptFile(targetFile);
             return false;
         }
     }
@@ -235,12 +378,16 @@ public final class ConfigManager {
     }
 
     public boolean saveConfigToFile(Path targetFile, ModuleManager moduleManager, List<HudElement> hudElements) {
+        JsonObject root = buildConfigJson(moduleManager, hudElements);
+        return writeJsonAtomically(targetFile, GSON.toJson(root));
+    }
+
+    private static boolean writeJsonAtomically(Path targetFile, String content) {
         Path tmp = targetFile.resolveSibling(targetFile.getFileName() + ".tmp");
         try {
             Path parent = targetFile.getParent();
             if (parent != null) Files.createDirectories(parent);
-            JsonObject root = buildConfigJson(moduleManager, hudElements);
-            Files.writeString(tmp, GSON.toJson(root), StandardCharsets.UTF_8);
+            Files.writeString(tmp, content, StandardCharsets.UTF_8);
             try {
                 Files.move(tmp, targetFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException atomicUnsupported) {
@@ -248,8 +395,6 @@ public final class ConfigManager {
             }
             return true;
         } catch (IOException ignored) {
-            // Best-effort cleanup: a leftover .tmp would otherwise sit next to
-            // the config forever after a failed move.
             try {
                 Files.deleteIfExists(tmp);
             } catch (IOException ignored2) {
@@ -258,20 +403,33 @@ public final class ConfigManager {
         }
     }
 
+    private static void backupCorruptFile(Path file) {
+        try {
+            if (Files.exists(file)) {
+                Path bak = file.resolveSibling(file.getFileName() + ".corrupt.bak");
+                Files.copy(file, bak, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
     public List<String> listAvailableConfigs() {
-        List<String> list = new java.util.ArrayList<>();
+        List<String> list = new ArrayList<>();
         try {
             Path configsDir = rootDir.resolve("configs");
             if (Files.exists(configsDir)) {
                 try (var stream = Files.list(configsDir)) {
-                    stream.filter(p -> p.getFileName().toString().endsWith(".json") && !p.getFileName().toString().endsWith(".tmp"))
-                            .forEach(p -> {
-                                String name = p.getFileName().toString();
-                                list.add(name.substring(0, name.length() - 5));
-                            });
+                    stream.filter(p -> {
+                        String n = p.getFileName().toString();
+                        return n.endsWith(".json") && !n.endsWith(".tmp") && !n.endsWith(".bak");
+                    }).forEach(p -> {
+                        String name = p.getFileName().toString();
+                        list.add(name.substring(0, name.length() - 5));
+                    });
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
         if (!list.contains("client")) {
             list.add(0, "client");
         }
@@ -280,25 +438,34 @@ public final class ConfigManager {
 
     public boolean saveNamedConfig(String name, ModuleManager moduleManager, List<HudElement> hudElements) {
         if (name == null || name.isBlank()) return false;
-        String sanitized = name.trim().replaceAll("[^a-zA-Z0-9_\\-\\.]", "_");
+        String sanitized = name.trim().replaceAll("[^a-zA-Z0-9_\\-.]", "_");
+        activeConfigName = sanitized;
         Path target = rootDir.resolve("configs").resolve(sanitized + ".json");
         return saveConfigToFile(target, moduleManager, hudElements);
     }
 
     public boolean loadNamedConfig(String name, ModuleManager moduleManager, List<HudElement> hudElements) {
         if (name == null || name.isBlank()) return false;
-        String sanitized = name.trim().replaceAll("[^a-zA-Z0-9_\\-\\.]", "_");
+        String sanitized = name.trim().replaceAll("[^a-zA-Z0-9_\\-.]", "_");
         Path target = rootDir.resolve("configs").resolve(sanitized + ".json");
-        return loadConfigFromFile(target, moduleManager, hudElements);
+        if (loadConfigFromFile(target, moduleManager, hudElements)) {
+            activeConfigName = sanitized;
+            saveClientConfig(moduleManager, hudElements);
+            return true;
+        }
+        return false;
     }
 
     public boolean deleteNamedConfig(String name) {
         if (name == null || name.isBlank() || name.equals("client")) return false;
-        String sanitized = name.trim().replaceAll("[^a-zA-Z0-9_\\-\\.]", "_");
+        String sanitized = name.trim().replaceAll("[^a-zA-Z0-9_\\-.]", "_");
         Path target = rootDir.resolve("configs").resolve(sanitized + ".json");
         try {
+            if (sanitized.equals(activeConfigName)) {
+                activeConfigName = "client";
+            }
             return Files.deleteIfExists(target);
-        } catch (Exception e) {
+        } catch (Exception ignored) {
             return false;
         }
     }
@@ -311,7 +478,8 @@ public final class ConfigManager {
                 case ModeSetting ms -> ms.setValue(el.getAsString());
                 case ColorSetting cs -> cs.setValue(el.getAsInt());
                 case KeybindSetting ks -> ks.setValue(el.getAsInt());
-                default -> {}
+                default -> {
+                }
             }
         } catch (Exception ignored) {
         }
@@ -337,7 +505,7 @@ public final class ConfigManager {
         return Paths.get(home, ".local", "share", "AetherClient");
     }
 
-    public java.io.File getRootDir() {
+    public File getRootDir() {
         return rootDir.toFile();
     }
 }

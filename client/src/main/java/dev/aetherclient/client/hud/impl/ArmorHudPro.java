@@ -3,6 +3,7 @@ package dev.aetherclient.client.hud.impl;
 import dev.aetherclient.client.hud.HudElement;
 import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.impl.HudModule;
+import dev.aetherclient.client.module.setting.NumberSetting;
 import dev.aetherclient.client.render.NanoVgEngine;
 import dev.aetherclient.client.render.Render2D;
 import dev.aetherclient.client.theme.AetherPalette;
@@ -21,11 +22,11 @@ public final class ArmorHudPro extends HudElement {
     private final HudModule hudModule;
 
     public ArmorHudPro(HudModule hudModule) {
-        super("armorpro", "Броня Pro", 0.985f, 0.6f);
+        super("armorpro", "Броня Pro", 0.988f, 0.860f);
         setTitleEn("Armor Pro");
         this.hudModule = hudModule;
-        this.width = 150f;
-        this.height = 88f;
+        this.width = 162f;
+        this.height = 96f;
     }
 
     @Override
@@ -33,9 +34,24 @@ public final class ArmorHudPro extends HudElement {
         return hudModule.isEnabled() && hudModule.armorPro.isEnabled();
     }
 
+    @Override
+    public void setActive(boolean enabled) {
+        hudModule.armorPro.setValue(enabled);
+    }
+
+    @Override
+    public NumberSetting getScaleSetting() {
+        return hudModule.scaleArmorPro;
+    }
+
+    @Override
+    public boolean hasRenderableContent(MinecraftClient mc) {
+        return equippedCount(mc) > 0;
+    }
+
     private static int equippedCount(MinecraftClient mc) {
         int c = 0;
-        if (mc.player != null) {
+        if (mc != null && mc.player != null) {
             for (EquipmentSlot slot : SLOTS) {
                 if (!mc.player.getEquippedStack(slot).isEmpty()) c++;
             }
@@ -45,9 +61,9 @@ public final class ArmorHudPro extends HudElement {
 
     @Override
     public void prepareSize(MinecraftClient mc, NanoVgEngine engine) {
-        int rows = Math.max(4, equippedCount(mc));
-        this.width = 150f;
-        this.height = 12f + rows * 19f;
+        int rows = Math.max(1, equippedCount(mc));
+        this.width = 162f;
+        this.height = 12f + rows * 21f;
         this.elementScale = hudModule.scaleArmorPro.asFloat();
     }
 
@@ -56,28 +72,21 @@ public final class ArmorHudPro extends HudElement {
             MinecraftClient mc, NanoVgEngine engine, AetherPalette palette,
             float x, float y, float screenW, float screenH, boolean editMode, float dt
     ) {
-        long vg = engine.handle();
         int count = equippedCount(mc);
         int rows = (editMode && count == 0) ? 4 : count;
-        if (rows == 0) {
-            this.width = 150f;
-            this.height = 20f;
-            return;
-        }
-        this.width = 150f;
-        this.height = 12f + rows * 19f;
+        if (rows == 0) return;
 
-        Render2D.drawLiquidGlassPanel(
-                engine, x, y, width, height, 9f, screenW, screenH, palette,
-                hudModule.glassOpacity.asFloat(), -999f, -999f, 0f
-        );
+        this.width = 162f;
+        this.height = 12f + rows * 21f;
 
-        float cy = y + 10f;
+        Render2D.drawHudGlass(engine, x, y, width, height, 9.5f, screenW, screenH, palette, hudModule.glassOpacity.asFloat());
+
+        float cy = y + 7f;
         if (editMode && count == 0) {
             for (int i = 0; i < 4; i++) {
-                drawRow(vg, palette, x + 9f, cy, width - 18f,
-                        I18n.tr(NAMES_RU[i], NAMES_EN[i]), 0.82f, 245);
-                cy += 19f;
+                drawRow(engine, mc, palette, ItemStack.EMPTY, x + 8f, cy, width - 16f,
+                        I18n.tr(NAMES_RU[i], NAMES_EN[i]), 0.82f - i * 0.14f, 245 - i * 40);
+                cy += 21f;
             }
             return;
         }
@@ -93,26 +102,34 @@ public final class ArmorHudPro extends HudElement {
                 ratio = (float) rem / stack.getMaxDamage();
                 hits = rem;
             }
-            drawRow(vg, palette, x + 9f, cy, width - 18f,
+            drawRow(engine, mc, palette, stack, x + 8f, cy, width - 16f,
                     I18n.tr(NAMES_RU[i], NAMES_EN[i]), ratio, hits);
-            cy += 19f;
+            cy += 21f;
         }
     }
 
-    private void drawRow(long vg, AetherPalette palette, float x, float y, float w, String label, float ratio, int hits) {
-        Render2D.drawText(vg, label, x, y + 6f, 9.6f, palette.onSurface, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
-        String right;
-        if (hits >= 0) {
-            right = Math.round(ratio * 100f) + "%  •  " + hits + I18n.tr(" уд.", " hits");
+    private void drawRow(
+            NanoVgEngine engine, MinecraftClient mc, AetherPalette palette, ItemStack stack,
+            float rx, float ry, float rw, String label, float ratio, int hits
+    ) {
+        long vg = engine.handle();
+        if (!stack.isEmpty()) {
+            engine.textures().drawItemIcon(engine, mc, stack, rx, ry + 2f, 15f, palette);
         } else {
-            right = "100%";
+            Render2D.drawIcon(vg, Render2D.IconType.SHIELD, rx + 7.5f, ry + 9.5f, 12f, palette.primary);
         }
-        Render2D.drawText(vg, right, x + w, y + 6f, 9.4f, palette.onSurfaceVariant,
+        float tx = rx + 20f;
+        float tw = rw - 20f;
+        Render2D.drawText(vg, label, tx, ry + 6.5f, 9.2f, palette.onSurface, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
+        String right = hits >= 0
+                ? Math.round(ratio * 100f) + "%  ·  " + hits
+                : "100%";
+        Render2D.drawText(vg, right, rx + rw, ry + 6.5f, 8.8f, palette.onSurfaceVariant,
                 NanoVG.NVG_ALIGN_RIGHT | NanoVG.NVG_ALIGN_MIDDLE);
 
-        float barY = y + 12f;
-        Render2D.drawRoundedRect(vg, x, barY, w, 3.2f, 1.6f, AetherPalette.withAlpha(palette.onSurface, 36));
-        int fillCol = ratio < 0.25f ? 0xFFFF6B6B : (ratio < 0.55f ? palette.tertiary : palette.primary);
-        Render2D.drawRoundedRect(vg, x, barY, Math.max(3.2f, w * ratio), 3.2f, 1.6f, fillCol);
+        float barY = ry + 14f;
+        Render2D.drawRoundedRect(vg, tx, barY, tw, 2.8f, 1.4f, AetherPalette.withAlpha(palette.onSurface, 28));
+        int fillCol = ratio < 0.25f ? 0xFFEF4444 : (ratio < 0.55f ? 0xFFF59E0B : palette.primary);
+        Render2D.drawRoundedRect(vg, tx, barY, Math.max(2.8f, tw * ratio), 2.8f, 1.4f, fillCol);
     }
 }

@@ -27,7 +27,7 @@ public final class HpCounterModule extends Module {
     );
 
     public HpCounterModule() {
-        super("hp_counter", "Счетчик урона", "Всплывающие цифры урона и лечения в 3D пространстве", Category.VISUAL);
+        super("hp_counter", "Счетчик урона", "Всплывающие цифры урона и лечения в 3D пространстве", Category.PLAYER);
         setEn("HP Counter", "Floating damage and healing numbers anchored to entities");
     }
 }

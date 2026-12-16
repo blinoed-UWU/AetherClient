@@ -39,7 +39,7 @@ public final class SwingAnimationModule extends Module {
     );
 
     public SwingAnimationModule() {
-        super("swing_anim", "Анимация удара", "Пресеты взмаха из топ-клиентов (Chop, Twist, Swipe, Power, Feast, Smooth, 1.7)", Category.VISUAL);
+        super("swing_anim", "Анимация удара", "Пресеты взмаха из топ-клиентов (Chop, Twist, Swipe, Power, Feast, Smooth, 1.7)", Category.PLAYER);
         setEn("Swing Animation", "Custom sword swing animations (Chop, Twist, Swipe, Power, Feast, Smooth, 1.7)");
     }
 }

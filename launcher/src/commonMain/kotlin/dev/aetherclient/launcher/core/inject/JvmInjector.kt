@@ -2,6 +2,8 @@ package dev.aetherclient.launcher.core.inject
 
 import com.sun.tools.attach.VirtualMachine
 import dev.aetherclient.launcher.core.model.JvmProcessInfo
+import dev.aetherclient.launcher.core.platform.HashUtils
+import dev.aetherclient.launcher.core.platform.LauncherPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -11,22 +13,30 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 
 object JvmInjector {
+    private const val ACTIVE_CACHE_TTL_MS = 15_000L
+
     private val pidLocks = ConcurrentHashMap<String, Mutex>()
+    private val activePidCache = ConcurrentHashMap<String, Long>()
+
     private fun isAlive(pid: String): Boolean =
         pid.toLongOrNull()?.let { ProcessHandle.of(it).map { h -> h.isAlive }.orElse(false) } ?: false
 
     private fun getPidLock(pid: String): Mutex {
         val lock = pidLocks.computeIfAbsent(pid) { Mutex() }
-        // Prune mutexes of dead processes so the map cannot grow unbounded
-        // over a long launcher session.
         if (pidLocks.size > 64) {
             pidLocks.entries.removeIf { (p, _) -> runCatching { !isAlive(p) }.getOrDefault(true) }
         }
         return lock
     }
+
+    fun invalidatePidCache(pid: String) {
+        activePidCache.remove(pid)
+    }
+
     private val ignoredKeywords = listOf(
         "dev.aetherclient.launcher.MainKt",
         "GradleDaemon",
@@ -37,7 +47,8 @@ object JvmInjector {
         "jdt.ls"
     )
 
-    private val versionRegex = Regex("""(?:minecraft[-/]|instances/[^/]*?\b)(1\.\d+(?:\.\d+)?)""")
+    private val versionArgRegex = Regex("""--version\s+(1\.\d+(?:\.\d+)?)""")
+    private val versionPathRegex = Regex("""(?:minecraft[-/]|instances[/\\][^/\\]*?\b)(1\.\d+(?:\.\d+)?)""")
     private val instanceRegex = Regex("""[/\\]instances[/\\]([^/\\]+)[/\\]natives""")
 
     fun isAttachAvailable(): Boolean {
@@ -49,20 +60,51 @@ object JvmInjector {
 
     suspend fun scanProcesses(includeAllJvms: Boolean): List<JvmProcessInfo> = withContext(Dispatchers.IO) {
         val selfPid = ProcessHandle.current().pid().toString()
-        val descriptors = runCatching { VirtualMachine.list() }.getOrElse { emptyList() }
+        val seen = LinkedHashMap<String, String>()
 
-        descriptors
+        val descriptors = runCatching { VirtualMachine.list() }.getOrElse { emptyList() }
+        for (desc in descriptors) {
+            val pid = desc.id()
+            if (pid != selfPid) {
+                seen[pid] = desc.displayName().ifBlank { "JVM Process" }
+            }
+        }
+
+        // Supplement with ProcessHandle.allProcesses() so JVMs launched with -XX:+PerfDisableSharedMem
+        // or a private TMPDIR are still detected even if hsperfdata is absent.
+        runCatching {
+            ProcessHandle.allProcesses().forEach { handle ->
+                val pid = handle.pid().toString()
+                if (pid == selfPid || seen.containsKey(pid)) return@forEach
+                val cmd = handle.info().command().orElse("")
+                val lower = cmd.lowercase()
+                val isJavaBin = lower.endsWith("/java") || lower.endsWith("/javaw") ||
+                    lower.endsWith("\\java.exe") || lower.endsWith("\\javaw.exe") ||
+                    lower == "java" || lower == "javaw"
+                if (isJavaBin) {
+                    val argsLine = handle.info().commandLine().orElse("")
+                    seen[pid] = argsLine.ifBlank { cmd }
+                }
+            }
+        }
+
+        activePidCache.entries.removeIf { (p, _) -> !isAlive(p) }
+
+        seen.entries
             .asSequence()
-            .filter { it.id() != selfPid }
-            .mapNotNull { desc ->
+            .mapNotNull { (pid, rawDisplay) ->
                 classifyProcess(
-                    pid = desc.id(),
-                    rawDisplay = desc.displayName().ifBlank { "JVM Process" },
-                    cmdline = readCommandLine(desc.id())
+                    pid = pid,
+                    rawDisplay = rawDisplay,
+                    cmdline = readCommandLine(pid)
                 )
             }
             .filter { includeAllJvms || it.isMinecraft }
-            .sortedWith(compareByDescending<JvmProcessInfo> { it.isMinecraft }.thenBy { it.pid.toIntOrNull() ?: 0 })
+            .sortedWith(
+                compareByDescending<JvmProcessInfo> { it.isMinecraft && it.isCompatible12111 }
+                    .thenByDescending { it.isMinecraft }
+                    .thenBy { it.pid.toIntOrNull() ?: 0 }
+            )
             .toList()
     }
 
@@ -93,7 +135,8 @@ object JvmInjector {
         }
 
         val instanceMatch = instanceRegex.find(inspectText)?.groupValues?.getOrNull(1)
-        val versionMatch = versionRegex.find(inspectText)?.groupValues?.getOrNull(1)
+        val versionMatch = versionArgRegex.find(inspectText)?.groupValues?.getOrNull(1)
+            ?: versionPathRegex.find(inspectText)?.groupValues?.getOrNull(1)
         val detail = when {
             !instanceMatch.isNullOrBlank() -> instanceMatch
             !versionMatch.isNullOrBlank() -> versionMatch
@@ -102,6 +145,11 @@ object JvmInjector {
         val subtitle = "PID $pid • $detail"
         val hasPreAgent = cmdline.contains("-javaagent:", ignoreCase = true) &&
             cmdline.contains("aether", ignoreCase = true)
+        val compatible = if (!isMc) {
+            false
+        } else {
+            isFabric && (versionMatch == null || versionMatch == "1.21.11")
+        }
 
         return JvmProcessInfo(
             pid = pid,
@@ -109,7 +157,9 @@ object JvmInjector {
             title = title,
             subtitle = subtitle,
             isMinecraft = isMc,
-            hasPreAgent = hasPreAgent
+            hasPreAgent = hasPreAgent,
+            mcVersion = versionMatch.orEmpty(),
+            isCompatible12111 = compatible
         )
     }
 
@@ -133,17 +183,38 @@ object JvmInjector {
         }.getOrDefault("")
     }
 
-    suspend fun isClientActive(pid: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun isClientActive(pid: String, forceProbe: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        if (!isAlive(pid)) {
+            activePidCache.remove(pid)
+            return@withContext false
+        }
+        val now = System.currentTimeMillis()
+        val cachedAt = activePidCache[pid]
+        if (!forceProbe && cachedAt != null && (now - cachedAt) < ACTIVE_CACHE_TTL_MS) {
+            return@withContext true
+        }
         withTimeoutOrNull(3500L) {
             getPidLock(pid).withLock {
                 runCatching {
                     val vm = VirtualMachine.attach(pid)
                     try {
-                        "true".equals(vm.systemProperties.getProperty("aether.client.active"), ignoreCase = true)
+                        val active = "true".equals(
+                            vm.systemProperties.getProperty("aether.client.active"),
+                            ignoreCase = true
+                        )
+                        if (active) {
+                            activePidCache[pid] = System.currentTimeMillis()
+                        } else {
+                            activePidCache.remove(pid)
+                        }
+                        active
                     } finally {
                         runCatching { vm.detach() }
                     }
-                }.getOrDefault(false)
+                }.getOrElse {
+                    activePidCache.remove(pid)
+                    false
+                }
             }
         } ?: false
     }
@@ -153,11 +224,20 @@ object JvmInjector {
         agentJar: Path,
         options: String = ""
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        withTimeoutOrNull(4500L) {
+        withTimeoutOrNull(8000L) {
             getPidLock(pid).withLock {
                 runCatching {
                     if (!Files.isRegularFile(agentJar)) {
                         error("Файл агента не найден: ${agentJar.toAbsolutePath()}")
+                    }
+                    val stagedJar = stageVersionedAgentJar(agentJar)
+                    val effectiveOptions = buildString {
+                        if (options.isNotBlank()) {
+                            append(options.trim().trimEnd(';'))
+                            append(';')
+                        }
+                        append("jar=")
+                        append(stagedJar.toAbsolutePath().normalize())
                     }
                     val vm = VirtualMachine.attach(pid)
                     try {
@@ -166,13 +246,68 @@ object JvmInjector {
                             ignoreCase = true
                         )
                         if (!active) {
-                            vm.loadAgent(agentJar.toAbsolutePath().toString(), options)
+                            try {
+                                vm.loadAgent(stagedJar.toAbsolutePath().toString(), effectiveOptions)
+                            } catch (loadErr: Throwable) {
+                                val remoteErr = runCatching {
+                                    vm.systemProperties.getProperty("aether.agent.lastError")
+                                }.getOrNull()?.takeIf { it.isNotBlank() }
+                                activePidCache.remove(pid)
+                                if (remoteErr != null) {
+                                    error("Ошибка инициализации агента: $remoteErr")
+                                }
+                                throw loadErr
+                            }
+                            val remoteErr = runCatching {
+                                vm.systemProperties.getProperty("aether.agent.lastError")
+                            }.getOrNull()?.takeIf { it.isNotBlank() }
+                            if (remoteErr != null) {
+                                activePidCache.remove(pid)
+                                error("Ошибка инициализации агента: $remoteErr")
+                            }
                         }
+                        activePidCache[pid] = System.currentTimeMillis()
                     } finally {
                         runCatching { vm.detach() }
                     }
                 }
             }
         } ?: Result.failure(IllegalStateException("Превышено время ожидания подключения к JVM ($pid)"))
+    }
+
+    private fun stageVersionedAgentJar(sourceJar: Path): Path {
+        val normalizedSource = sourceJar.toAbsolutePath().normalize()
+        return runCatching {
+            val sha8 = HashUtils.sha256(normalizedSource).take(8)
+            if (sha8.length < 8) return@runCatching normalizedSource
+            val dir = LauncherPaths.payloadsDir
+            Files.createDirectories(dir)
+            val staged = dir.resolve("aether-agent-$sha8.jar")
+            if (!Files.isRegularFile(staged)) {
+                val tmp = Files.createTempFile(dir, "aether-stage-", ".tmp")
+                try {
+                    Files.copy(normalizedSource, tmp, StandardCopyOption.REPLACE_EXISTING)
+                    try {
+                        Files.move(tmp, staged, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                    } catch (_: Exception) {
+                        Files.move(tmp, staged, StandardCopyOption.REPLACE_EXISTING)
+                    }
+                } finally {
+                    runCatching { Files.deleteIfExists(tmp) }
+                }
+            }
+            // Best-effort cleanup of older content-addressed staged jars (keep aether-agent.jar intact)
+            runCatching {
+                Files.list(dir).use { stream ->
+                    stream.forEach { p ->
+                        val name = p.fileName.toString()
+                        if (name.startsWith("aether-agent-") && name.endsWith(".jar") && p != staged) {
+                            runCatching { Files.deleteIfExists(p) }
+                        }
+                    }
+                }
+            }
+            staged
+        }.getOrElse { normalizedSource }
     }
 }

@@ -4,8 +4,10 @@ import dev.aetherclient.client.i18n.I18n;
 
 public enum Category {
     VISUAL("Визуалы", "Visuals"),
-    HUD("Интерфейс", "HUD"),
-    COMBAT("Бой", "Combat"),
+    WORLD("Мир и Камера", "World & Cam"),
+    PLAYER("Игрок и FX", "Player & FX"),
+    HUD("Интерфейс", "Interface"),
+    UTILITY("Утилиты", "Utilities"),
     CLIENT("Клиент", "Client");
 
     private final String displayName;

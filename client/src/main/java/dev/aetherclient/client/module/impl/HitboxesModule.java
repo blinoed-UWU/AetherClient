@@ -37,7 +37,7 @@ public final class HitboxesModule extends Module {
     public final BooleanSetting throughWalls = addSetting(new BooleanSetting("through_walls", "Сквозь стены", true).withEn("Through Walls"));
 
     public HitboxesModule() {
-        super("hitboxes", "Хитбоксы", "3D визуализация хитбоксов, секторов атаки и векторов взгляда сущностей (включая невидимок)", Category.COMBAT);
+        super("hitboxes", "Хитбоксы", "3D визуализация хитбоксов, секторов атаки и векторов взгляда сущностей (включая невидимок)", Category.VISUAL);
         setEn("Hitboxes", "3D entity bounding boxes, floor look sectors and eye vectors with face fills and invisibility support");
     }
 }

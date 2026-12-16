@@ -16,7 +16,7 @@ public final class BreadcrumbsModule extends Module {
     public final NumberSetting fadeSeconds = addSetting(new NumberSetting("fade", "Затухание (с)", 4.0, 2.0, 10.0, 0.5).withEn("Fade (s)"));
 
     public BreadcrumbsModule() {
-        super("breadcrumbs", "Хлебные крошки", "Неоновая 3D-лента следов движения с плавным затуханием", Category.VISUAL);
+        super("breadcrumbs", "Хлебные крошки", "Неоновая 3D-лента следов движения с плавным затуханием", Category.PLAYER);
         setEn("Breadcrumbs", "Neon 3D movement trail ribbon with smooth fading");
     }
 }

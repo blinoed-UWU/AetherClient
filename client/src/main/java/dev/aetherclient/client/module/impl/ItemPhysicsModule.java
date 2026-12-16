@@ -24,7 +24,7 @@ public final class ItemPhysicsModule extends Module {
     public final ColorSetting rareColor = addSetting(new ColorSetting("rare_col", "Цвет подсветки ценного лута", 0xFFFFD700).withEn("Rare Item Color"));
 
     public ItemPhysicsModule() {
-        super("item_physics", "Физика предметов", "Реалистичное вращение, кувырок, лежание на земле и свечение редкого лута", Category.VISUAL);
+        super("item_physics", "Физика предметов", "Реалистичное вращение, кувырок, лежание на земле и свечение редкого лута", Category.UTILITY);
         setEn("Item Physics", "Realistic dropped item spinning, tumbling, flat floor alignment and rare loot glow");
     }
 

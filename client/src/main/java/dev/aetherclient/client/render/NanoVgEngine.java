@@ -12,7 +12,8 @@ import java.nio.ByteBuffer;
 
 /**
  * Manages the NanoVG OpenGL 3 context, static Noto Sans fonts (Regular/Bold),
- * Aether logo image, and wrapped Kawase Blur backdrop image handle.
+ * Aether logo image, Kawase Blur backdrop image handle (with idle VRAM release),
+ * and the McTextureBridge handle cache.
  */
 public final class NanoVgEngine {
     public static final String FONT_REGULAR = "aether-regular";
@@ -25,8 +26,11 @@ public final class NanoVgEngine {
     private int logoImage = 0;
     private int blurImage = 0;
     private int lastBlurTex = 0;
+    private float blurIdleSec = 0f;
+    private boolean blurAllowedForHud = false;
 
     private final KawaseBlur kawaseBlur = new KawaseBlur();
+    private final McTextureBridge textureBridge = new McTextureBridge();
 
     public void ensureInit() {
         if (vg != 0L) return;
@@ -64,9 +68,10 @@ public final class NanoVgEngine {
 
     public void updateBlurTexture(int sourceFbo, int fbWidth, int fbHeight, float blurRadius) {
         if (vg == 0L || fbWidth <= 0 || fbHeight <= 0 || blurRadius <= 0.1f) {
-            clearBlurTexture();
+            clearBlurTexture(0f);
             return;
         }
+        blurIdleSec = 0f;
         boolean recreated = kawaseBlur.renderBlur(sourceFbo, fbWidth, fbHeight, blurRadius);
         int tex = kawaseBlur.getOutputTexture();
         if (tex != 0 && (recreated || blurImage == 0 || tex != lastBlurTex)) {
@@ -86,11 +91,34 @@ public final class NanoVgEngine {
     }
 
     public void clearBlurTexture() {
+        clearBlurTexture(0f);
+    }
+
+    public void clearBlurTexture(float dt) {
         if (vg != 0L && blurImage != 0) {
             NanoVG.nvgDeleteImage(vg, blurImage);
         }
         blurImage = 0;
         lastBlurTex = 0;
+        if (dt > 0f) {
+            blurIdleSec += dt;
+            if (blurIdleSec > 2.5f) {
+                kawaseBlur.destroy();
+                blurIdleSec = 0f;
+            }
+        }
+    }
+
+    public void setBlurAllowedForHud(boolean allowed) {
+        this.blurAllowedForHud = allowed;
+    }
+
+    public boolean isBlurAllowedForHud() {
+        return blurAllowedForHud;
+    }
+
+    public McTextureBridge textures() {
+        return textureBridge;
     }
 
     public long handle() {
@@ -122,6 +150,7 @@ public final class NanoVgEngine {
 
     public void destroy() {
         if (vg != 0L) {
+            textureBridge.clear(vg);
             if (blurImage != 0) {
                 NanoVG.nvgDeleteImage(vg, blurImage);
                 blurImage = 0;
@@ -134,6 +163,7 @@ public final class NanoVgEngine {
             vg = 0L;
         }
         lastBlurTex = 0;
+        blurIdleSec = 0f;
         kawaseBlur.destroy();
         if (fontRegularBuffer != null) {
             MemoryUtil.memFree(fontRegularBuffer);

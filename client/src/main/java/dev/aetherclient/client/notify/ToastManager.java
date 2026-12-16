@@ -8,13 +8,12 @@ import dev.aetherclient.client.render.Render2D;
 import dev.aetherclient.client.theme.AetherPalette;
 import org.lwjgl.nanovg.NanoVG;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Self-contained stack of transient glass toast notifications. Toasts are pushed
- * from module toggle sites and rendered inside the world overlay so they never
- * require a dedicated render pass or extra NanoVG frame.
+ * Thread-safe stack of minimalist glass toast notifications with smooth enter/exit transitions
+ * and a decaying lifetime progress bar.
  */
 public final class ToastManager {
     private static final ToastManager INSTANCE = new ToastManager();
@@ -24,30 +23,32 @@ public final class ToastManager {
     }
 
     private static final class Toast {
-        String title;
-        String subtitle;
-        int accentArgb;
+        final String title;
+        final String subtitle;
+        final int accentArgb;
+        final float maxAge;
         float age;
-        float maxAge;
         float enterAnim;
+
+        Toast(String title, String subtitle, int accentArgb, float maxAge) {
+            this.title = title;
+            this.subtitle = subtitle;
+            this.accentArgb = accentArgb;
+            this.maxAge = maxAge;
+        }
     }
 
-    private final List<Toast> toasts = new ArrayList<>();
+    private final List<Toast> toasts = new CopyOnWriteArrayList<>();
     private float globalTime = 0f;
 
     private ToastManager() {}
 
     public void push(String title, String subtitle, int accentArgb) {
-        push(title, subtitle, accentArgb, 3.2f);
+        push(title, subtitle, accentArgb, 3.0f);
     }
 
     public void push(String title, String subtitle, int accentArgb, float maxAgeSec) {
-        Toast t = new Toast();
-        t.title = title;
-        t.subtitle = subtitle;
-        t.accentArgb = accentArgb;
-        t.maxAge = Math.max(1f, maxAgeSec);
-        toasts.add(t);
+        toasts.add(new Toast(title, subtitle, accentArgb, Math.max(1f, maxAgeSec)));
         while (toasts.size() > 8) {
             toasts.remove(0);
         }
@@ -59,11 +60,11 @@ public final class ToastManager {
 
     public void pushModuleToggle(Module module, NotificationsModule settings) {
         boolean on = module.isEnabled();
-        float maxAge = settings != null ? settings.duration.asFloat() : 3.2f;
+        float maxAge = settings != null ? settings.duration.asFloat() : 2.8f;
         push(
                 module.getName(),
                 on ? I18n.tr("Включено", "Enabled") : I18n.tr("Выключено", "Disabled"),
-                on ? 0xFF5CE092 : 0xFFB8B6C8,
+                on ? 0 : 0xFF8E95A8,
                 maxAge
         );
     }
@@ -90,12 +91,11 @@ public final class ToastManager {
         globalTime += dt;
         long vg = engine.handle();
 
-        for (int i = toasts.size() - 1; i >= 0; i--) {
-            Toast t = toasts.get(i);
+        for (Toast t : toasts) {
             t.age += dt;
-            t.enterAnim = Math.min(1f, t.enterAnim + dt * 5.0f);
+            t.enterAnim = Math.min(1f, t.enterAnim + dt * 5.8f);
             if (t.age >= t.maxAge && t.enterAnim >= 1f) {
-                toasts.remove(i);
+                toasts.remove(t);
             }
         }
         if (toasts.isEmpty()) {
@@ -103,9 +103,12 @@ public final class ToastManager {
         }
 
         int maxVisible = (int) Math.max(1, Math.min(8, settings.maxToasts.asFloat()));
-        int shown = Math.min(maxVisible, toasts.size());
-        float cardW = Math.min(240f, Math.max(180f, screenW * 0.24f));
-        float cardH = 44f;
+        int total = toasts.size();
+        int startIdx = Math.max(0, total - maxVisible);
+        int shown = total - startIdx;
+
+        float cardW = Math.min(232f, Math.max(176f, screenW * 0.22f));
+        float cardH = 42f;
         float gap = 6f;
         float margin = 12f;
 
@@ -116,7 +119,7 @@ public final class ToastManager {
         float originX = right ? screenW - margin - cardW : margin;
         float originY = top ? margin : screenH - margin - totalH;
 
-        int accent = palette.resolvePalette(
+        int themeAccent = palette.resolvePalette(
                 settings.palette.getValue(),
                 settings.accentColor.getValue(),
                 globalTime,
@@ -124,28 +127,35 @@ public final class ToastManager {
         );
 
         int idx = 0;
-        for (int i = Math.max(0, toasts.size() - shown); i < toasts.size(); i++) {
+        for (int i = startIdx; i < total; i++) {
             Toast t = toasts.get(i);
-            float slide = (1f - t.enterAnim) * (top ? -cardH : cardH);
-            float tx = originX;
-            float ty = originY + idx * (cardH + gap) + slide;
+            float ease = 1f - (1f - t.enterAnim) * (1f - t.enterAnim);
+            float slideX = (1f - ease) * (right ? 18f : -18f);
+            float tx = originX + slideX;
+            float ty = originY + idx * (cardH + gap);
 
-            float cardAlpha = Math.max(0f, Math.min(1f, t.enterAnim));
+            float cardAlpha = Math.max(0f, Math.min(1f, ease));
             if (t.age > t.maxAge - 0.35f) {
                 cardAlpha = Math.max(0f, (t.maxAge - t.age) / 0.35f);
             }
+            int barCol = t.accentArgb == 0 ? themeAccent : t.accentArgb;
 
             NanoVG.nvgSave(vg);
             NanoVG.nvgGlobalAlpha(vg, cardAlpha);
-            Render2D.drawLiquidGlassPanel(
-                    engine, tx, ty, cardW, cardH, 9f, screenW, screenH, palette,
-                    settings.opacity.asFloat(), -999f, -999f, 0f
-            );
-            Render2D.drawRoundedRect(vg, tx, ty + 5f, 3f, cardH - 10f, 1.5f, t.accentArgb == 0 ? accent : t.accentArgb);
-            Render2D.drawTextBold(vg, t.title, tx + 12f, ty + 13f, 10.4f,
+            Render2D.drawHudGlass(engine, tx, ty, cardW, cardH, 9f, screenW, screenH, palette, settings.opacity.asFloat());
+            Render2D.drawRoundedRect(vg, tx + 2f, ty + 7f, 2.5f, cardH - 14f, 1.25f, barCol);
+
+            Render2D.pushScissor(vg, tx + 10f, ty + 2f, cardW - 18f, cardH - 6f);
+            Render2D.drawTextBold(vg, t.title, tx + 12f, ty + 14f, 10.0f,
                     palette.onSurface, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
-            Render2D.drawText(vg, t.subtitle, tx + 12f, ty + 29f, 9.4f,
+            Render2D.drawText(vg, t.subtitle, tx + 12f, ty + 28f, 9.0f,
                     palette.onSurfaceVariant, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
+            Render2D.popScissor(vg);
+
+            // Subtle lifetime progress hairline
+            float rem = Math.max(0f, Math.min(1f, 1f - t.age / t.maxAge));
+            Render2D.drawRoundedRect(vg, tx + 8f, ty + cardH - 3.5f, (cardW - 16f) * rem, 1.6f, 0.8f,
+                    AetherPalette.withAlpha(barCol, 175));
             NanoVG.nvgRestore(vg);
 
             idx++;

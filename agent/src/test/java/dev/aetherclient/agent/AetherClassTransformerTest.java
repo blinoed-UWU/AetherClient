@@ -3,6 +3,7 @@ package dev.aetherclient.agent;
 import dev.aetherclient.agent.transformer.AetherClassTransformer;
 import dev.aetherclient.bridge.AetherBridge;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -14,13 +15,28 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.util.CheckClassAdapter;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.invoke.MethodHandles;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 class AetherClassTransformerTest {
 
@@ -154,182 +170,211 @@ class AetherClassTransformerTest {
     }
 
     @Test
-    void transformsScoreboardAndTabListSuppression() throws Exception {
+    void transformsItemPhysicsCameraFovChatAndTooltipHooks() throws Exception {
+        byte[] dummyCam = emptyClass("net/minecraft/class_4184");
+        byte[] dummyMat = emptyClass("net/minecraft/class_4587");
+        byte[] dummyState = emptyClass("net/minecraft/class_10039");
+        byte[] dummyCmd = emptyClass("net/minecraft/class_11659");
+        byte[] dummyCamState = emptyClass("net/minecraft/class_12075");
         byte[] dummyCtx = emptyClass("net/minecraft/class_332");
-        byte[] dummyObjective = emptyClass("net/minecraft/class_266");
-        byte[] dummyDim = emptyClass("net/minecraft/class_269");
 
-        byte[] hudRaw = classWithCounterMethod(
-                "net/minecraft/class_329",
-                "method_1757",
-                "(Lnet/minecraft/class_332;Lnet/minecraft/class_266;)V"
+        byte[] gameRendererRaw = classWithFloatReturnMethod(
+                "net/minecraft/class_757",
+                "method_3196",
+                "(Lnet/minecraft/class_4184;FZ)F",
+                70.0f
         );
-        byte[] listRaw = classWithCounterMethod(
-                "net/minecraft/class_355",
-                "method_1919",
-                "(Lnet/minecraft/class_332;ILnet/minecraft/class_269;Lnet/minecraft/class_266;)V"
-        );
-
-        ByteClassLoader loader = new ByteClassLoader(getClass().getClassLoader());
-        loader.define("net.minecraft.class_332", dummyCtx);
-        loader.define("net.minecraft.class_266", dummyObjective);
-        loader.define("net.minecraft.class_269", dummyDim);
-
-        AetherClassTransformer transformer = new AetherClassTransformer();
-        byte[] hudTx = transformer.transform(loader, "net/minecraft/class_329", null, null, hudRaw);
-        byte[] listTx = transformer.transform(loader, "net/minecraft/class_355", null, null, listRaw);
-        assertNotNull(hudTx);
-        assertNotNull(listTx);
-
-        // Strict idempotency: second pass is a no-op
-        assertNull(transformer.transform(loader, "net/minecraft/class_329", null, null, hudTx));
-        assertNull(transformer.transform(loader, "net/minecraft/class_355", null, null, listTx));
-
-        verifyBytecode(hudTx, loader);
-        verifyBytecode(listTx, loader);
-
-        Class<?> hudCls = loader.define("net.minecraft.class_329", hudTx);
-        Class<?> listCls = loader.define("net.minecraft.class_355", listTx);
-
-        Object ctx = loader.loadClass("net.minecraft.class_332").getConstructor().newInstance();
-        Object objective = loader.loadClass("net.minecraft.class_266").getConstructor().newInstance();
-        Object dim = loader.loadClass("net.minecraft.class_269").getConstructor().newInstance();
-
-        Object hud = hudCls.getConstructor().newInstance();
-        AetherBridge.setHideScoreboard(false);
-        hudCls.getMethod("method_1757", ctx.getClass(), objective.getClass()).invoke(hud, ctx, objective);
-        assertEquals(1, hudCls.getField("calls").getInt(hud), "Scoreboard renders when not hidden");
-
-        AetherBridge.setHideScoreboard(true);
-        hudCls.getMethod("method_1757", ctx.getClass(), objective.getClass()).invoke(hud, ctx, objective);
-        assertEquals(1, hudCls.getField("calls").getInt(hud), "Scoreboard suppressed when hidden");
-
-        Object list = listCls.getConstructor().newInstance();
-        AetherBridge.setHideTabList(false);
-        listCls.getMethod("method_1919", ctx.getClass(), int.class, dim.getClass(), objective.getClass())
-                .invoke(list, ctx, 0, dim, objective);
-        assertEquals(1, listCls.getField("calls").getInt(list), "Tab list renders when not hidden");
-
-        AetherBridge.setHideTabList(true);
-        listCls.getMethod("method_1919", ctx.getClass(), int.class, dim.getClass(), objective.getClass())
-                .invoke(list, ctx, 0, dim, objective);
-        assertEquals(1, listCls.getField("calls").getInt(list), "Tab list suppressed when hidden");
-    }
-
-    @Test
-    void transformsItemEntityRendererSpinInjection() throws Exception {
-        byte[] qfc = stubInterface("org/joml/Quaternionfc");
-        byte[] qf = stubClass("org/joml/Quaternionf", "java/lang/Object", new String[]{"org/joml/Quaternionfc"});
-        byte[] axis = rotationAxisStub();
-        byte[] mstack = matrixStackStub();
-        byte[] state = stubClass("net/minecraft/class_10039", "java/lang/Object", null);
-        byte[] vcp = stubClass("net/minecraft/class_11659", "java/lang/Object", null);
-        byte[] light = stubClass("net/minecraft/class_12075", "java/lang/Object", null);
-
         byte[] itemRendererRaw = classWithCounterMethod(
                 "net/minecraft/class_916",
                 "method_3996",
                 "(Lnet/minecraft/class_10039;Lnet/minecraft/class_4587;Lnet/minecraft/class_11659;Lnet/minecraft/class_12075;)V"
         );
+        byte[] chatScreenRaw = classWithCounterMethod(
+                "net/minecraft/class_408",
+                "method_44056",
+                "(Ljava/lang/String;Z)V"
+        );
+        byte[] handledRaw = classWithCounterMethod(
+                "net/minecraft/class_465",
+                "method_2380",
+                "(Lnet/minecraft/class_332;II)V"
+        );
 
         ByteClassLoader loader = new ByteClassLoader(getClass().getClassLoader());
-        loader.define("org.joml.Quaternionfc", qfc);
-        loader.define("org.joml.Quaternionf", qf);
-        loader.define("net.minecraft.class_7833", axis);
-        loader.define("net.minecraft.class_4587", mstack);
-        loader.define("net.minecraft.class_10039", state);
-        loader.define("net.minecraft.class_11659", vcp);
-        loader.define("net.minecraft.class_12075", light);
+        loader.define("net.minecraft.class_4184", dummyCam);
+        loader.define("net.minecraft.class_4587", dummyMat);
+        loader.define("net.minecraft.class_10039", dummyState);
+        loader.define("net.minecraft.class_11659", dummyCmd);
+        loader.define("net.minecraft.class_12075", dummyCamState);
+        loader.define("net.minecraft.class_332", dummyCtx);
 
         AetherClassTransformer transformer = new AetherClassTransformer();
-        byte[] tx = transformer.transform(loader, "net/minecraft/class_916", null, null, itemRendererRaw);
-        assertNotNull(tx, "ItemEntityRenderer should be transformed for spin injection");
-        assertNull(transformer.transform(loader, "net/minecraft/class_916", null, null, tx), "Spin injection must be idempotent");
+        byte[] grTx = transformer.transform(loader, "net/minecraft/class_757", null, null, gameRendererRaw);
+        byte[] itemTx = transformer.transform(loader, "net/minecraft/class_916", null, null, itemRendererRaw);
+        byte[] chatTx = transformer.transform(loader, "net/minecraft/class_408", null, null, chatScreenRaw);
+        byte[] handledTx = transformer.transform(loader, "net/minecraft/class_465", null, null, handledRaw);
 
-        verifyBytecode(tx, loader);
+        assertNotNull(grTx);
+        assertNotNull(itemTx);
+        assertNotNull(chatTx);
+        assertNotNull(handledTx);
+        assertNull(transformer.transform(loader, "net/minecraft/class_757", null, null, grTx));
+        assertNull(transformer.transform(loader, "net/minecraft/class_916", null, null, itemTx));
 
-        // Spin-on path is injected: assert the bridge call + matrix multiply are present in the method.
-        assertHasMethodCall(tx, "dev/aetherclient/bridge/AetherBridge", "getItemSpinAngle", "()F");
-        assertHasMethodCall(tx, "net/minecraft/class_4587", "method_22907", "(Lorg/joml/Quaternionfc;)V");
+        verifyBytecode(grTx, loader);
+        verifyBytecode(itemTx, loader);
+        verifyBytecode(chatTx, loader);
+        verifyBytecode(handledTx, loader);
 
-        Class<?> rendererCls = loader.define("net.minecraft.class_916", tx);
-        Object renderer = rendererCls.getConstructor().newInstance();
-        Object stateObj = loader.loadClass("net.minecraft.class_10039").getConstructor().newInstance();
-        Object mstackObj = loader.loadClass("net.minecraft.class_4587").getConstructor().newInstance();
-        Object vcpObj = loader.loadClass("net.minecraft.class_11659").getConstructor().newInstance();
-        Object lightObj = loader.loadClass("net.minecraft.class_12075").getConstructor().newInstance();
+        Class<?> grCls = loader.define("net.minecraft.class_757", grTx);
+        Class<?> itemCls = loader.define("net.minecraft.class_916", itemTx);
+        Class<?> chatCls = loader.define("net.minecraft.class_408", chatTx);
+        Class<?> handledCls = loader.define("net.minecraft.class_465", handledTx);
 
-        // Spin off (angle 0): conditional short-circuits the multiply, body still runs.
-        AetherBridge.setItemSpinAngle(0f);
-        rendererCls.getMethod("method_3996", stateObj.getClass(), mstackObj.getClass(), vcpObj.getClass(), lightObj.getClass())
-                .invoke(renderer, stateObj, mstackObj, vcpObj, lightObj);
-        assertEquals(1, rendererCls.getField("calls").getInt(renderer), "Item render body runs with spin off");
+        AetherBridge.registerCameraHooks((fov, td, ch) -> fov * 0.25f, null, null, null, null);
+        Object gr = grCls.getConstructor().newInstance();
+        Object cam = loader.loadClass("net.minecraft.class_4184").getConstructor().newInstance();
+        float modifiedFov = (float) grCls.getMethod("method_3196", cam.getClass(), float.class, boolean.class)
+                .invoke(gr, cam, 0.5f, true);
+        assertEquals(17.5f, modifiedFov, 0.001f);
+        assertEquals(17.5f, AetherBridge.getLastEffectiveFov(), 0.001f);
+
+        AtomicInteger enterCalls = new AtomicInteger(0);
+        AtomicInteger exitCalls = new AtomicInteger(0);
+        AetherBridge.registerWorldHooks(null, null, null, new AetherBridge.ItemPhysicsHook() {
+            @Override
+            public boolean onItemEntityRenderEnter(Object state, Object mat) {
+                enterCalls.incrementAndGet();
+                return true;
+            }
+
+            @Override
+            public void onItemEntityRenderExit(Object mat) {
+                exitCalls.incrementAndGet();
+            }
+        });
+        Object itemR = itemCls.getConstructor().newInstance();
+        itemCls.getMethod(
+                "method_3996",
+                loader.loadClass("net.minecraft.class_10039"),
+                loader.loadClass("net.minecraft.class_4587"),
+                loader.loadClass("net.minecraft.class_11659"),
+                loader.loadClass("net.minecraft.class_12075")
+        ).invoke(
+                itemR,
+                loader.loadClass("net.minecraft.class_10039").getConstructor().newInstance(),
+                loader.loadClass("net.minecraft.class_4587").getConstructor().newInstance(),
+                loader.loadClass("net.minecraft.class_11659").getConstructor().newInstance(),
+                loader.loadClass("net.minecraft.class_12075").getConstructor().newInstance()
+        );
+        assertEquals(1, enterCalls.get());
+        assertEquals(1, exitCalls.get());
+        assertEquals(1, itemCls.getField("calls").getInt(itemR));
+
+        AetherBridge.registerChatHooks(msg -> msg.startsWith("."), null);
+        Object chat = chatCls.getConstructor().newInstance();
+        chatCls.getMethod("method_44056", String.class, boolean.class).invoke(chat, ".wp list", true);
+        assertEquals(0, chatCls.getField("calls").getInt(chat), "Dot command must be cancelled");
+        chatCls.getMethod("method_44056", String.class, boolean.class).invoke(chat, "hello", true);
+        assertEquals(1, chatCls.getField("calls").getInt(chat), "Normal chat must pass through");
+
+        AtomicBoolean tooltipDrawn = new AtomicBoolean(false);
+        AetherBridge.registerOverlayHooks(null, null, (scr, ctx, x, y) -> {
+            tooltipDrawn.set(true);
+            return true;
+        });
+        Object handled = handledCls.getConstructor().newInstance();
+        handledCls.getMethod("method_2380", loader.loadClass("net.minecraft.class_332"), int.class, int.class)
+                .invoke(handled, loader.loadClass("net.minecraft.class_332").getConstructor().newInstance(), 10, 20);
+        assertTrue(tooltipDrawn.get());
+        assertEquals(0, handledCls.getField("calls").getInt(handled));
     }
 
-    private static void assertHasMethodCall(byte[] bytes, String owner, String name, String desc) {
+    @Test
+    void transformsRealMinecraft12111IntermediaryJarCleanly() throws Exception {
+        Path loomRoot = Path.of(System.getProperty("user.home"), ".gradle", "caches", "fabric-loom", "minecraftMaven",
+                "net", "minecraft", "minecraft-merged-intermediary");
+        Assumptions.assumeTrue(Files.isDirectory(loomRoot), "Loom cache not present; skipping real MC jar verification");
+
+        Path mcJar = null;
+        try (var stream = Files.walk(loomRoot, 3)) {
+            mcJar = stream.filter(p -> p.getFileName().toString().endsWith("build.4-v2.jar")
+                    && p.getFileName().toString().startsWith("minecraft-merged-intermediary-1.21.11")).findFirst().orElse(null);
+        }
+        Assumptions.assumeTrue(mcJar != null && Files.isRegularFile(mcJar), "MC 1.21.11 build.4 intermediary jar not found");
+
+        List<URL> classpathUrls = new ArrayList<>();
+        classpathUrls.add(mcJar.toUri().toURL());
+        boolean hasRuntimeDeps = false;
+        Path freesmLibs = Path.of(System.getProperty("user.home"), ".local", "share", "FreesmLauncher", "libraries");
+        if (Files.isDirectory(freesmLibs)) {
+            try (var stream = Files.walk(freesmLibs)) {
+                List<Path> depJars = stream.filter(p -> p.toString().endsWith(".jar")).toList();
+                for (Path dep : depJars) {
+                    classpathUrls.add(dep.toUri().toURL());
+                }
+                hasRuntimeDeps = !depJars.isEmpty();
+            }
+        }
+        URL[] urlArray = classpathUrls.toArray(URL[]::new);
+
+        AetherClassTransformer transformer = new AetherClassTransformer();
+        try (URLClassLoader mcLoader = new URLClassLoader(urlArray, getClass().getClassLoader());
+             JarFile jar = new JarFile(mcJar.toFile())) {
+            for (String internalName : AetherClassTransformer.TARGETS) {
+                JarEntry entry = jar.getJarEntry(internalName + ".class");
+                assertNotNull(entry, "Target class missing from MC 1.21.11 jar: " + internalName);
+                byte[] raw;
+                try (InputStream is = jar.getInputStream(entry)) {
+                    raw = is.readAllBytes();
+                }
+                byte[] tx = transformer.transform(mcLoader, internalName, null, null, raw);
+                assertNotNull(tx, "Hook failed to match any method in real MC 1.21.11 class: " + internalName);
+                assertNull(transformer.transform(mcLoader, internalName, null, null, tx),
+                        "Second transform pass was not idempotent for: " + internalName);
+
+                // Full ASM dataflow/frame verification against real MC 1.21.11 class hierarchy
+                verifyBytecode(tx, mcLoader);
+                assertHasAnyBridgeCall(tx, internalName);
+
+                // Also link through HotSpot's C++ bytecode verifier when runtime dependency jars are present
+                if (hasRuntimeDeps) {
+                    String binaryName = internalName.replace('/', '.');
+                    try (URLClassLoader hotspotVerifierLoader = new URLClassLoader(urlArray, getClass().getClassLoader()) {
+                        @Override
+                        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                            if (binaryName.equals(name)) {
+                                Class<?> loaded = findLoadedClass(name);
+                                if (loaded == null) {
+                                    loaded = defineClass(name, tx, 0, tx.length);
+                                }
+                                if (resolve) {
+                                    resolveClass(loaded);
+                                }
+                                return loaded;
+                            }
+                            return super.loadClass(name, resolve);
+                        }
+                    }) {
+                        Class<?> defined = hotspotVerifierLoader.loadClass(binaryName);
+                        MethodHandles.privateLookupIn(defined, MethodHandles.lookup());
+                    }
+                }
+            }
+        }
+    }
+
+    private static void assertHasAnyBridgeCall(byte[] bytes, String internalName) {
         ClassNode cn = new ClassNode();
         new ClassReader(bytes).accept(cn, 0);
         for (MethodNode mn : cn.methods) {
             for (AbstractInsnNode insn : mn.instructions) {
-                if (insn instanceof MethodInsnNode min
-                        && owner.equals(min.owner) && name.equals(min.name) && desc.equals(min.desc)) {
+                if (insn instanceof MethodInsnNode min && "dev/aetherclient/bridge/AetherBridge".equals(min.owner)) {
                     return;
                 }
             }
         }
-        fail("Expected injected method call " + owner + "." + name + desc);
-    }
-
-    private static byte[] stubInterface(String name) {
-        ClassWriter cw = new ClassWriter(0);
-        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, name, null, "java/lang/Object", null);
-        cw.visitEnd();
-        return cw.toByteArray();
-    }
-
-    private static byte[] stubClass(String name, String superName, String[] interfaces) {
-        ClassWriter cw = new ClassWriter(0);
-        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, superName, interfaces);
-        MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
-        init.visitCode();
-        init.visitVarInsn(Opcodes.ALOAD, 0);
-        init.visitMethodInsn(Opcodes.INVOKESPECIAL, superName, "<init>", "()V", false);
-        init.visitInsn(Opcodes.RETURN);
-        init.visitMaxs(1, 1);
-        init.visitEnd();
-        cw.visitEnd();
-        return cw.toByteArray();
-    }
-
-    private static byte[] rotationAxisStub() {
-        String n = "net/minecraft/class_7833";
-        ClassWriter cw = new ClassWriter(0);
-        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, n, null, "java/lang/Object", null);
-        cw.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL, "field_40714", "Lnet/minecraft/class_7833;", null, null).visitEnd();
-        MethodVisitor rot = cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "rotation", "(F)Lorg/joml/Quaternionf;", null, null);
-        rot.visitEnd();
-        cw.visitEnd();
-        return cw.toByteArray();
-    }
-
-    private static byte[] matrixStackStub() {
-        String n = "net/minecraft/class_4587";
-        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
-        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, n, null, "java/lang/Object", null);
-        MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
-        init.visitCode();
-        init.visitVarInsn(Opcodes.ALOAD, 0);
-        init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
-        init.visitInsn(Opcodes.RETURN);
-        init.visitMaxs(0, 0);
-        init.visitEnd();
-        MethodVisitor mult = cw.visitMethod(Opcodes.ACC_PUBLIC, "method_22907", "(Lorg/joml/Quaternionfc;)V", null, null);
-        mult.visitCode();
-        mult.visitInsn(Opcodes.RETURN);
-        mult.visitMaxs(0, 0);
-        mult.visitEnd();
-        cw.visitEnd();
-        return cw.toByteArray();
+        fail("No AetherBridge call injected into " + internalName);
     }
 
     private static void verifyBytecode(byte[] bytes, ClassLoader loader) {
@@ -348,6 +393,27 @@ class AetherClassTransformerTest {
         init.visitInsn(Opcodes.RETURN);
         init.visitMaxs(1, 1);
         init.visitEnd();
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    private static byte[] classWithFloatReturnMethod(String internalName, String methodName, String desc, float ret) {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
+        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null);
+        MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        init.visitCode();
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        init.visitInsn(Opcodes.RETURN);
+        init.visitMaxs(0, 0);
+        init.visitEnd();
+
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, methodName, desc, null, null);
+        mv.visitCode();
+        mv.visitLdcInsn(ret);
+        mv.visitInsn(Opcodes.FRETURN);
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
         cw.visitEnd();
         return cw.toByteArray();
     }

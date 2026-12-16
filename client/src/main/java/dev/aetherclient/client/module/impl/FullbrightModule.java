@@ -10,7 +10,7 @@ import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 
 public final class FullbrightModule extends Module {
-    public final ModeSetting mode = addSetting(new ModeSetting("mode", "Способ", "Ночное зрение", "Ночное зрение", "Гамма").withEn("Mode"));
+    public final ModeSetting mode = addSetting(new ModeSetting("mode", "Способ", "Гамма", "Гамма", "Ночное зрение").withEn("Mode"));
     public final BooleanSetting autoToggle = addSetting(new BooleanSetting("auto_toggle", "Авто-включение", false).withEn("Auto Toggle"));
     public final ModeSetting autoCondition = addSetting(
             new ModeSetting("auto_cond", "Условие авто", "В темноте", "В темноте", "Ночью", "Под землей")
@@ -21,7 +21,7 @@ public final class FullbrightModule extends Module {
                     .<NumberSetting>withEn("Light Threshold").visibleIf(autoToggle::isEnabled)
     );
     public final NumberSetting gammaLevel = addSetting(
-            new NumberSetting("gamma_level", "Уровень гаммы", 16.0, 2.0, 25.0, 1.0)
+            new NumberSetting("gamma_level", "Уровень гаммы", 14.0, 2.0, 20.0, 1.0)
                     .<NumberSetting>withEn("Gamma Level").visibleIf(() -> "Гамма".equals(mode.getValue()))
     );
 
@@ -31,8 +31,8 @@ public final class FullbrightModule extends Module {
     private boolean lastActiveState = true;
 
     public FullbrightModule() {
-        super("fullbright", "Яркость", "Полное освещение с авто-включением в темноте", Category.VISUAL);
-        setEn("Fullbright", "Full brightness with auto-activation in darkness");
+        super("fullbright", "Яркость", "Полное освещение пещер и ночи с авто-включением в темноте", Category.WORLD);
+        setEn("Fullbright", "Full cave and night brightness with automatic darkness detection");
     }
 
     @Override
@@ -41,18 +41,22 @@ public final class FullbrightModule extends Module {
         lastActiveState = true;
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc != null && mc.player != null && appliedNightVision) {
-            mc.player.removeStatusEffect(StatusEffects.NIGHT_VISION);
+            StatusEffectInstance cur = mc.player.getStatusEffect(StatusEffects.NIGHT_VISION);
+            if (cur != null && cur.getDuration() <= 425 && !cur.shouldShowIcon()) {
+                mc.player.removeStatusEffect(StatusEffects.NIGHT_VISION);
+            }
             appliedNightVision = false;
         }
         if (mc != null && mc.options != null && savedGamma >= 0.0) {
-            mc.options.getGamma().setValue(savedGamma);
+            double safe = Math.max(0.0, Math.min(1.0, savedGamma));
+            mc.options.getGamma().setValue(safe);
             savedGamma = -1.0;
         }
     }
 
     @Override
     public void onTick(MinecraftClient mc) {
-        if (!isEnabled() || mc.player == null) return;
+        if (!isEnabled() || mc == null || mc.player == null) return;
 
         boolean active = true;
         if (autoToggle.isEnabled() && mc.world != null) {
@@ -81,11 +85,14 @@ public final class FullbrightModule extends Module {
 
         if (!active) {
             if (appliedNightVision) {
-                mc.player.removeStatusEffect(StatusEffects.NIGHT_VISION);
+                StatusEffectInstance cur = mc.player.getStatusEffect(StatusEffects.NIGHT_VISION);
+                if (cur != null && cur.getDuration() <= 425 && !cur.shouldShowIcon()) {
+                    mc.player.removeStatusEffect(StatusEffects.NIGHT_VISION);
+                }
                 appliedNightVision = false;
             }
             if (mc.options != null && savedGamma >= 0.0) {
-                mc.options.getGamma().setValue(savedGamma);
+                mc.options.getGamma().setValue(Math.max(0.0, Math.min(1.0, savedGamma)));
                 savedGamma = -1.0;
             }
             return;
@@ -93,22 +100,26 @@ public final class FullbrightModule extends Module {
 
         if ("Ночное зрение".equals(mode.getValue())) {
             if (mc.options != null && savedGamma >= 0.0) {
-                mc.options.getGamma().setValue(savedGamma);
+                mc.options.getGamma().setValue(Math.max(0.0, Math.min(1.0, savedGamma)));
                 savedGamma = -1.0;
             }
             StatusEffectInstance current = mc.player.getStatusEffect(StatusEffects.NIGHT_VISION);
-            if (current == null || current.getDuration() < 260) {
+            if (current == null || (appliedNightVision && current.getDuration() < 260)) {
                 mc.player.addStatusEffect(new StatusEffectInstance(StatusEffects.NIGHT_VISION, 420, 0, false, false, false));
                 appliedNightVision = true;
             }
         } else {
             if (appliedNightVision) {
-                mc.player.removeStatusEffect(StatusEffects.NIGHT_VISION);
+                StatusEffectInstance cur = mc.player.getStatusEffect(StatusEffects.NIGHT_VISION);
+                if (cur != null && cur.getDuration() <= 425 && !cur.shouldShowIcon()) {
+                    mc.player.removeStatusEffect(StatusEffects.NIGHT_VISION);
+                }
                 appliedNightVision = false;
             }
             if (mc.options != null) {
                 if (savedGamma < 0.0) {
-                    savedGamma = mc.options.getGamma().getValue();
+                    double curVal = mc.options.getGamma().getValue();
+                    savedGamma = (curVal >= 0.0 && curVal <= 1.0) ? curVal : 1.0;
                 }
                 forceOptionGamma(mc.options.getGamma(), gammaLevel.asFloat());
             }
@@ -121,32 +132,13 @@ public final class FullbrightModule extends Module {
     }
 
     private static void forceOptionGamma(Object simpleOption, double target) {
-        for (String name : new String[]{"value", "field_37868"}) {
+        for (String name : new String[]{"field_37868", "value"}) {
             try {
                 var field = simpleOption.getClass().getDeclaredField(name);
                 field.setAccessible(true);
                 field.set(simpleOption, target);
                 return;
-            } catch (Throwable ignored) {
-            }
-        }
-        try {
-            // In MC 1.21.11 SimpleOption, defaultValue (field_37866) precedes value (field_37868).
-            java.lang.reflect.Field candidate = null;
-            for (var f : simpleOption.getClass().getDeclaredFields()) {
-                String fname = f.getName();
-                if ("defaultValue".equals(fname) || "field_37866".equals(fname)) continue;
-                if (f.getType() == Object.class || f.getType() == Double.class) {
-                    f.setAccessible(true);
-                    if (f.get(simpleOption) instanceof Double) {
-                        candidate = f;
-                    }
-                }
-            }
-            if (candidate != null) {
-                candidate.set(simpleOption, target);
-            }
-        } catch (Throwable ignored) {
+            } catch (Throwable ignored) {}
         }
     }
 }

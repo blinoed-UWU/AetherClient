@@ -1,6 +1,7 @@
 package dev.aetherclient.client.hud;
 
 import dev.aetherclient.client.i18n.I18n;
+import dev.aetherclient.client.module.setting.NumberSetting;
 import dev.aetherclient.client.render.NanoVgEngine;
 import dev.aetherclient.client.theme.AetherPalette;
 import net.minecraft.client.MinecraftClient;
@@ -13,6 +14,8 @@ public abstract class HudElement {
     private final String id;
     private final String title;
     private String titleEn;
+    private final float defaultNormX;
+    private final float defaultNormY;
     private float normX;
     private float normY;
     protected float width = 120f;
@@ -26,8 +29,10 @@ public abstract class HudElement {
         this.id = id;
         this.title = title;
         this.titleEn = title;
-        this.normX = clamp01(defaultNormX);
-        this.normY = clamp01(defaultNormY);
+        this.defaultNormX = clamp01(defaultNormX);
+        this.defaultNormY = clamp01(defaultNormY);
+        this.normX = this.defaultNormX;
+        this.normY = this.defaultNormY;
     }
 
     protected void setTitleEn(String titleEn) {
@@ -50,9 +55,22 @@ public abstract class HudElement {
         return normY;
     }
 
+    public float getDefaultNormX() {
+        return defaultNormX;
+    }
+
+    public float getDefaultNormY() {
+        return defaultNormY;
+    }
+
     public void setNormPosition(float nx, float ny) {
         this.normX = clamp01(nx);
         this.normY = clamp01(ny);
+    }
+
+    public void resetPosition() {
+        this.normX = defaultNormX;
+        this.normY = defaultNormY;
     }
 
     public float getPixelX(float screenW) {
@@ -88,6 +106,24 @@ public abstract class HudElement {
 
     public float getElementScale() {
         return elementScale;
+    }
+
+    /** Optional scale setting backing this widget, used by the HUD editor mouse-wheel scaler. */
+    public NumberSetting getScaleSetting() {
+        return null;
+    }
+
+    /** Optional toggle hook used by the HUD editor widget drawer & RMB toggle. */
+    public void setActive(boolean enabled) {
+    }
+
+    /**
+     * Returns whether this widget currently has live data to show outside edit mode.
+     * Widgets like Cooldowns, Potions, Hotkeys, Armor, and Combo return false when empty
+     * so they smoothly fade out instead of leaving empty glass boxes on screen.
+     */
+    public boolean hasRenderableContent(MinecraftClient mc) {
+        return true;
     }
 
     /**

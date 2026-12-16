@@ -1,6 +1,9 @@
 package dev.aetherclient.client.module.setting;
 
+import dev.aetherclient.client.i18n.I18n;
 import org.lwjgl.glfw.GLFW;
+
+import java.util.Locale;
 
 public final class KeybindSetting extends Setting<Integer> {
     public KeybindSetting(String id, String name, int defaultKey) {
@@ -9,14 +12,16 @@ public final class KeybindSetting extends Setting<Integer> {
 
     public String getKeyLabel() {
         int key = getValue();
-        if (key == GLFW.GLFW_KEY_UNKNOWN || key == 0) return "Нет";
+        if (key == GLFW.GLFW_KEY_UNKNOWN || key == 0) {
+            return I18n.tr("Нет", "None");
+        }
 
         // Mouse buttons encoded as -100 - button
         if (key <= -100 && key >= -115) {
             return switch (key) {
-                case -100 -> "ЛКМ";
-                case -101 -> "ПКМ";
-                case -102 -> "СКМ";
+                case -100 -> I18n.tr("ЛКМ", "LMB");
+                case -101 -> I18n.tr("ПКМ", "RMB");
+                case -102 -> I18n.tr("СКМ", "MMB");
                 case -103 -> "M4";
                 case -104 -> "M5";
                 case -105 -> "M6";
@@ -26,7 +31,7 @@ public final class KeybindSetting extends Setting<Integer> {
             };
         }
 
-        if (key < 0) return "Нет";
+        if (key < 0) return I18n.tr("Нет", "None");
 
         return switch (key) {
             case GLFW.GLFW_KEY_RIGHT_SHIFT -> "RShift";
@@ -56,7 +61,7 @@ public final class KeybindSetting extends Setting<Integer> {
                     yield "F" + (key - GLFW.GLFW_KEY_F1 + 1);
                 }
                 String glfwName = GLFW.glfwGetKeyName(key, 0);
-                yield glfwName != null ? glfwName.toUpperCase(java.util.Locale.ROOT) : "K" + key;
+                yield glfwName != null ? glfwName.toUpperCase(Locale.ROOT) : "K" + key;
             }
         };
     }

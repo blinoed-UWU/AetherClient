@@ -18,7 +18,7 @@ public final class HitColorModule extends Module {
     public final BooleanSetting throughWalls = addSetting(new BooleanSetting("through_walls", "Сквозь стены", false).withEn("Through Walls"));
 
     public HitColorModule() {
-        super("hit_color", "Цвет урона", "Кастомная вспышка и свечение сущности при получении урона", Category.COMBAT);
+        super("hit_color", "Цвет урона", "Кастомная вспышка и свечение сущности при получении урона", Category.PLAYER);
         setEn("Hit Color", "Custom colored flash and glow on entities when damaged");
     }
 }

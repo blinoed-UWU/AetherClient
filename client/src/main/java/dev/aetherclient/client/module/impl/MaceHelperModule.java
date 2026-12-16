@@ -52,7 +52,7 @@ public final class MaceHelperModule extends Module {
     private boolean swappedToMace = false;
 
     public MaceHelperModule() {
-        super("mace_helper", "Помощник булавы", "Автоматически достает булаву (Mace) в прыжке и падении для сокрушительного удара, с мгновенным Wind Charge", Category.COMBAT);
+        super("mace_helper", "Помощник булавы", "Автоматически достает булаву (Mace) в прыжке и падении для сокрушительного удара, с мгновенным Wind Charge", Category.UTILITY);
         setEn("Mace Helper", "Auto equips Mace during fall for max smash damage, with Wind Charge boost assist");
     }
 

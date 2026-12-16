@@ -8,6 +8,9 @@ import dev.aetherclient.client.module.setting.ModeSetting;
 import dev.aetherclient.client.module.setting.NumberSetting;
 import net.minecraft.client.MinecraftClient;
 
+/**
+ * Zero-flicker client-side time override powered by World.getTimeOfDay bytecode hook.
+ */
 public final class TimeChangerModule extends Module {
     public final ModeSetting preset = addSetting(
             new ModeSetting("preset", "Пресет", "Кастом", "Кастом", "День", "Полдень", "Закат", "Ночь", "Полночь").withEn("Preset")
@@ -15,11 +18,11 @@ public final class TimeChangerModule extends Module {
     public final BooleanSetting customTime = addSetting(new BooleanSetting("custom_time", "Своё время", true).withEn("Custom Time"));
     public final NumberSetting timeOfDay = addSetting(
             new NumberSetting("time_of_day", "Время суток", 12650.0, 0.0, 24000.0, 100.0)
-                    .<NumberSetting>withEn("Time of Day").visibleIf(() -> "Кастом".equals(preset.getValue()))
+                    .<NumberSetting>withEn("Time of Day").visibleIf(() -> customTime.isEnabled() && "Кастом".equals(preset.getValue()))
     );
     public final NumberSetting timeSpeed = addSetting(
             new NumberSetting("time_speed", "Скорость времени", 0.0, 0.0, 10.0, 0.5)
-                    .<NumberSetting>withEn("Time Speed").visibleIf(() -> "Кастом".equals(preset.getValue()))
+                    .<NumberSetting>withEn("Time Speed").visibleIf(() -> customTime.isEnabled() && "Кастом".equals(preset.getValue()))
     );
     public final BooleanSetting skyboxTint = addSetting(new BooleanSetting("sky_tint", "Тонировка неба", false).withEn("Skybox Tint"));
     public final ColorSetting topColor = addSetting(
@@ -35,35 +38,37 @@ public final class TimeChangerModule extends Module {
     private long accumulatedTime = -1L;
 
     public TimeChangerModule() {
-        super("time_changer", "Время суток", "Пресеты времени (День, Закат, Ночь) и тонировка неба", Category.VISUAL);
-        setEn("Time Changer", "Time of day presets (Day, Sunset, Night) and gradient skybox tint");
+        super("time_changer", "Время суток", "Плавная клиентская смена времени суток без мерцания и тонировка неба", Category.WORLD);
+        setEn("Time Changer", "Zero-flicker client-side time of day presets and skybox tint");
     }
 
     @Override
     public void onTick(MinecraftClient mc) {
-        if (!isEnabled() || mc.world == null) return;
-        long targetTicks;
-        String p = preset.getValue();
-        targetTicks = switch (p) {
+        if (!isEnabled() || !customTime.isEnabled()) return;
+        if ("Кастом".equals(preset.getValue())) {
+            if (accumulatedTime < 0L) {
+                accumulatedTime = timeOfDay.getValue().longValue();
+            }
+            if (timeSpeed.getValue() > 0.01) {
+                accumulatedTime = (accumulatedTime + Math.round(timeSpeed.getValue() * 20.0)) % 24000L;
+            } else {
+                accumulatedTime = timeOfDay.getValue().longValue();
+            }
+        }
+    }
+
+    public long resolveOverrideTime(long originalTime) {
+        if (!isEnabled() || !customTime.isEnabled()) {
+            return originalTime;
+        }
+        return switch (preset.getValue()) {
             case "День" -> 1000L;
             case "Полдень" -> 6000L;
             case "Закат" -> 12500L;
             case "Ночь" -> 14000L;
             case "Полночь" -> 18000L;
-            default -> {
-                if (accumulatedTime < 0L) {
-                    accumulatedTime = timeOfDay.getValue().longValue();
-                }
-                if (timeSpeed.getValue() > 0.01) {
-                    accumulatedTime += Math.round(timeSpeed.getValue());
-                } else {
-                    accumulatedTime = timeOfDay.getValue().longValue();
-                }
-                if (accumulatedTime >= 24000L) accumulatedTime -= 24000L;
-                yield accumulatedTime;
-            }
+            default -> accumulatedTime >= 0L ? accumulatedTime : timeOfDay.getValue().longValue();
         };
-        mc.world.setTime(mc.world.getTime(), targetTicks, false);
     }
 
     @Override
@@ -73,7 +78,7 @@ public final class TimeChangerModule extends Module {
 
     @Override
     public String getDisplaySuffix() {
-        return customTime.isEnabled() ? formatTime(timeOfDay.getValue()) : "";
+        return customTime.isEnabled() ? formatTime(resolveOverrideTime(timeOfDay.getValue().longValue())) : "";
     }
 
     private static String formatTime(double ticks) {

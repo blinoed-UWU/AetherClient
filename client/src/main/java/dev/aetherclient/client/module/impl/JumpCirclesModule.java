@@ -33,7 +33,7 @@ public final class JumpCirclesModule extends Module {
     public final NumberSetting soundVolume = addSetting(new NumberSetting("sound_vol", "Громкость звука", 0.6, 0.1, 1.0, 0.05).withEn("Sound Volume"));
 
     public JumpCirclesModule() {
-        super("jump_circles", "Круги прыжка", "Светящиеся кольца и ударные волны под ногами при прыжке и приземлении", Category.VISUAL);
+        super("jump_circles", "Круги прыжка", "Светящиеся кольца и ударные волны под ногами при прыжке и приземлении", Category.PLAYER);
         setEn("Jump Circles", "Glowing expanding rings, starbursts and shockwaves on jumps and landings");
     }
 }

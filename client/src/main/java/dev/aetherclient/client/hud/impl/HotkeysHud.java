@@ -5,10 +5,12 @@ import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.Module;
 import dev.aetherclient.client.module.ModuleManager;
 import dev.aetherclient.client.module.impl.HudModule;
+import dev.aetherclient.client.module.setting.NumberSetting;
 import dev.aetherclient.client.render.NanoVgEngine;
 import dev.aetherclient.client.render.Render2D;
 import dev.aetherclient.client.theme.AetherPalette;
 import net.minecraft.client.MinecraftClient;
+import org.lwjgl.glfw.GLFW;
 import org.lwjgl.nanovg.NanoVG;
 
 import java.util.ArrayList;
@@ -20,12 +22,12 @@ public final class HotkeysHud extends HudElement {
     private final List<Module> activeKeyedModules = new ArrayList<>();
 
     public HotkeysHud(ModuleManager moduleManager, HudModule hudModule) {
-        super("hotkeys", "Активные бинды", 0.02f, 0.45f);
+        super("hotkeys", "Активные бинды", 0.012f, 0.440f);
         setTitleEn("Active Keybinds");
         this.moduleManager = moduleManager;
         this.hudModule = hudModule;
-        this.width = 130f;
-        this.height = 40f;
+        this.width = 138f;
+        this.height = 42f;
     }
 
     @Override
@@ -34,52 +36,88 @@ public final class HotkeysHud extends HudElement {
     }
 
     @Override
-    public void prepareSize(MinecraftClient mc, NanoVgEngine engine) {
-        this.elementScale = hudModule.scaleHotkeys.asFloat();
-        activeKeyedModules.clear();
-        float maxW = 120f;
-        long vg = engine.handle();
-        for (Module m : moduleManager.getModules()) {
-            if (m.isEnabled() && m.getKeybind() != null && m.getKeybind().getValue() != null && m.getKeybind().getValue() > 0) {
-                activeKeyedModules.add(m);
-                String line = m.getName() + "  [" + m.getKeybind().getKeyLabel() + "]";
-                float w = Render2D.measureTextBold(vg, line, 9.5f) + 24f;
-                if (w > maxW) maxW = w;
-            }
-        }
-        this.width = maxW;
-        this.height = Math.max(34f, 24f + activeKeyedModules.size() * 18f);
+    public void setActive(boolean enabled) {
+        hudModule.hotkeys.setValue(enabled);
     }
 
     @Override
-    public void render(MinecraftClient mc, NanoVgEngine engine, AetherPalette palette, float x, float y, float screenW, float screenH, boolean editMode, float dt) {
-        long vg = engine.handle();
-        Render2D.drawLiquidGlassPanel(engine, x, y, width, height, 8.5f, screenW, screenH, palette, hudModule.glassOpacity.asFloat(), -999f, -999f, 0f);
+    public NumberSetting getScaleSetting() {
+        return hudModule.scaleHotkeys;
+    }
 
-        // Header
-        Render2D.drawTextBold(vg, I18n.tr("Бинды", "Keybinds"), x + 10f, y + 12f, 10.0f, palette.primary,
+    @Override
+    public boolean hasRenderableContent(MinecraftClient mc) {
+        for (Module m : moduleManager.getModules()) {
+            if (isBoundActive(m)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isBoundActive(Module m) {
+        if (!m.isEnabled() || m.getKeybind() == null) return false;
+        Integer key = m.getKeybind().getValue();
+        // Mouse binds use negative codes (-100..-107), keyboard binds are positive; GLFW_KEY_UNKNOWN is -1
+        return key != null && key != GLFW.GLFW_KEY_UNKNOWN;
+    }
+
+    private void collectActive(long vg) {
+        activeKeyedModules.clear();
+        float maxW = 132f;
+        for (Module m : moduleManager.getModules()) {
+            if (isBoundActive(m)) {
+                activeKeyedModules.add(m);
+                float nameW = Render2D.measureText(vg, m.getName(), 9.2f);
+                float keyW = Render2D.measureTextBold(vg, m.getKeybind().getKeyLabel(), 8.2f) + 10f;
+                float w = 22f + nameW + keyW + 14f;
+                if (w > maxW) maxW = w;
+            }
+        }
+        this.width = Math.min(220f, maxW);
+        this.height = activeKeyedModules.isEmpty() ? 38f : (25f + activeKeyedModules.size() * 19f);
+    }
+
+    @Override
+    public void prepareSize(MinecraftClient mc, NanoVgEngine engine) {
+        this.elementScale = hudModule.scaleHotkeys.asFloat();
+        collectActive(engine.handle());
+    }
+
+    @Override
+    public void render(
+            MinecraftClient mc, NanoVgEngine engine, AetherPalette palette,
+            float x, float y, float screenW, float screenH, boolean editMode, float dt
+    ) {
+        long vg = engine.handle();
+        collectActive(vg);
+        if (activeKeyedModules.isEmpty() && !editMode) return;
+
+        Render2D.drawHudGlass(engine, x, y, width, height, 9f, screenW, screenH, palette, hudModule.glassOpacity.asFloat());
+
+        Render2D.drawTextBold(vg, I18n.tr("Бинды", "Keybinds"), x + 10f, y + 12f, 9.4f, palette.primary,
                 NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
 
         if (activeKeyedModules.isEmpty()) {
-            if (editMode) {
-                Render2D.drawText(vg, I18n.tr("Нет активных биндов", "No active keybinds"),
-                        x + 10f, y + 26f, 9.0f, palette.onSurfaceVariant,
-                        NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
-            }
+            Render2D.drawText(vg, I18n.tr("Нет активных биндов", "No active binds"),
+                    x + 10f, y + 27f, 8.8f, palette.onSurfaceVariant,
+                    NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
             return;
         }
 
-        float rowY = y + 25f;
+        float rowY = y + 28f;
         for (Module m : activeKeyedModules) {
-            Render2D.drawCircle(vg, x + 12f, rowY, 2.5f, palette.primary);
-            Render2D.drawText(vg, m.getName(), x + 20f, rowY, 9.2f, palette.onSurface,
+            Render2D.drawCircle(vg, x + 11f, rowY, 2.2f, palette.primary);
+            Render2D.drawText(vg, m.getName(), x + 18f, rowY, 9.2f, palette.onSurface,
                     NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
 
-            String keyStr = "[" + m.getKeybind().getKeyLabel() + "]";
-            Render2D.drawTextBold(vg, keyStr, x + width - 10f, rowY, 8.8f, palette.primary,
-                    NanoVG.NVG_ALIGN_RIGHT | NanoVG.NVG_ALIGN_MIDDLE);
+            String keyStr = m.getKeybind().getKeyLabel();
+            float kw = Render2D.measureTextBold(vg, keyStr, 8.2f) + 10f;
+            float kx = x + width - kw - 8f;
+            Render2D.drawRoundedRect(vg, kx, rowY - 6.5f, kw, 13f, 3.5f, AetherPalette.withAlpha(palette.primary, 32));
+            Render2D.drawRoundedOutline(vg, kx, rowY - 6.5f, kw, 13f, 3.5f, 0.75f, AetherPalette.withAlpha(palette.primary, 130));
+            Render2D.drawTextBold(vg, keyStr, kx + kw * 0.5f, rowY, 8.2f, palette.primary,
+                    NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
 
-            rowY += 18f;
+            rowY += 19f;
         }
     }
 }

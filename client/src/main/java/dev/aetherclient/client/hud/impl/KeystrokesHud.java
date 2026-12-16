@@ -2,6 +2,7 @@ package dev.aetherclient.client.hud.impl;
 
 import dev.aetherclient.client.hud.HudElement;
 import dev.aetherclient.client.module.impl.HudModule;
+import dev.aetherclient.client.module.setting.NumberSetting;
 import dev.aetherclient.client.render.NanoVgEngine;
 import dev.aetherclient.client.render.Render2D;
 import dev.aetherclient.client.theme.AetherPalette;
@@ -19,16 +20,14 @@ public final class KeystrokesHud extends HudElement {
     private float wAnim, aAnim, sAnim, dAnim, lmbAnim, rmbAnim, spaceAnim;
 
     public KeystrokesHud(HudModule hudModule) {
-        super("keystrokes", "Клавиши и CPS", 0.014f, 0.34f);
+        super("keystrokes", "Клавиши и CPS", 0.012f, 0.780f);
         setTitleEn("Keystrokes & CPS");
         this.hudModule = hudModule;
-        this.width = 85f;
-        this.height = 106f;
+        this.width = 88f;
+        this.height = 109.5f;
     }
 
     public void recordMouseClick(int button) {
-        // Prune here as well: with the widget hidden render() never runs,
-        // so unpruned deques would grow for the whole session.
         long now = System.currentTimeMillis();
         if (button == 0) {
             leftClicks.addLast(now);
@@ -49,6 +48,16 @@ public final class KeystrokesHud extends HudElement {
     @Override
     public boolean isActive() {
         return hudModule.isEnabled() && hudModule.keystrokes.isEnabled();
+    }
+
+    @Override
+    public void setActive(boolean enabled) {
+        hudModule.keystrokes.setValue(enabled);
+    }
+
+    @Override
+    public NumberSetting getScaleSetting() {
+        return hudModule.scaleKeystrokes;
     }
 
     @Override
@@ -80,7 +89,7 @@ public final class KeystrokesHud extends HudElement {
         boolean pR = mc.options != null && mc.options.useKey.isPressed();
         boolean pSpace = mc.options != null && mc.options.jumpKey.isPressed();
 
-        float speed = Math.min(1f, dt * 16f);
+        float speed = Math.min(1f, dt * 18f);
         wAnim += ((pW ? 1f : 0f) - wAnim) * speed;
         aAnim += ((pA ? 1f : 0f) - aAnim) * speed;
         sAnim += ((pS ? 1f : 0f) - sAnim) * speed;
@@ -113,23 +122,21 @@ public final class KeystrokesHud extends HudElement {
             String title, String sub, float press,
             float screenW, float screenH
     ) {
-        Render2D.drawLiquidGlassPanel(
-                engine, x, y, w, h, 6.5f, screenW, screenH, palette,
-                hudModule.glassOpacity.asFloat(), -999f, -999f, 0f
-        );
+        Render2D.drawHudGlass(engine, x, y, w, h, 6.5f, screenW, screenH, palette, hudModule.glassOpacity.asFloat());
+        long vg = engine.handle();
         if (press > 0.02f) {
             int fill = AetherPalette.withAlpha(palette.primary, Math.round(press * 185f));
-            Render2D.drawRoundedRect(engine.handle(), x + 0.8f, y + 0.8f, w - 1.6f, h - 1.6f, 5.8f, fill);
+            Render2D.drawRoundedRect(vg, x + 0.8f, y + 0.8f, w - 1.6f, h - 1.6f, 5.8f, fill);
         }
         int textColor = AetherPalette.lerpArgb(palette.onSurface, palette.onPrimary, press);
         if (sub == null) {
-            Render2D.drawTextBold(engine.handle(), title, x + w * 0.5f, y + h * 0.5f + 0.4f, h < 20f ? 9.6f : 11.4f,
+            Render2D.drawTextBold(vg, title, x + w * 0.5f, y + h * 0.5f + 0.4f, h < 20f ? 9.2f : 11.2f,
                     textColor, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
         } else {
-            Render2D.drawTextBold(engine.handle(), title, x + w * 0.5f, y + h * 0.34f, 9.8f,
+            Render2D.drawTextBold(vg, title, x + w * 0.5f, y + h * 0.34f, 9.4f,
                     textColor, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
             int subColor = AetherPalette.lerpArgb(palette.onSurfaceVariant, palette.onPrimary, press * 0.85f);
-            Render2D.drawText(engine.handle(), sub, x + w * 0.5f, y + h * 0.72f, 9.0f,
+            Render2D.drawText(vg, sub, x + w * 0.5f, y + h * 0.72f, 8.6f,
                     subColor, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
         }
     }

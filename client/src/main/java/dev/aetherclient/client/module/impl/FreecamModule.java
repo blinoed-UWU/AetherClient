@@ -6,22 +6,31 @@ import dev.aetherclient.client.module.setting.BooleanSetting;
 import dev.aetherclient.client.module.setting.NumberSetting;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.OtherClientPlayerEntity;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.Entity;
 import net.minecraft.util.PlayerInput;
-import net.minecraft.util.math.Vec3d;
 
 public final class FreecamModule extends Module {
-    public final NumberSetting flySpeed = addSetting(new NumberSetting("fly_speed", "Скорость полёта", 1.5, 0.2, 5.0, 0.1).withEn("Fly Speed"));
+    public final NumberSetting flySpeed = addSetting(new NumberSetting("fly_speed", "Скорость полёта", 1.2, 0.2, 5.0, 0.1).withEn("Fly Speed"));
     public final BooleanSetting noClip = addSetting(new BooleanSetting("noclip", "Проходить сквозь блоки", true).withEn("No-clip"));
     public final BooleanSetting freezePlayer = addSetting(new BooleanSetting("freeze_player", "Заморозить игрока", true).withEn("Freeze Player"));
 
     private OtherClientPlayerEntity dummy;
-    private Vec3d originalPlayerPos;
-    private float originalYaw;
-    private float originalPitch;
+    private ClientWorld startWorld;
+    private float camYaw;
+    private float camPitch;
 
     public FreecamModule() {
-        super("freecam", "Свободная камера", "Плавный полет камеры сквозь блоки с полным вращением мышью", Category.VISUAL);
-        setEn("Freecam", "Smooth noclip camera flight with full mouse rotation");
+        super("freecam", "Свободная камера", "Плавный полёт камеры без изменения поворота и позиции персонажа на сервере", Category.WORLD);
+        setEn("Freecam", "Smooth detached camera flight without altering player position or server aim");
+    }
+
+    public Entity getDummyEntity() {
+        return dummy;
+    }
+
+    public boolean isDummy(Entity e) {
+        return dummy != null && e == dummy;
     }
 
     @Override
@@ -29,14 +38,14 @@ public final class FreecamModule extends Module {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || mc.world == null) return;
 
-        originalPlayerPos = new Vec3d(mc.player.getX(), mc.player.getY(), mc.player.getZ());
-        originalYaw = mc.player.getYaw();
-        originalPitch = mc.player.getPitch();
+        startWorld = mc.world;
+        camYaw = mc.player.getYaw();
+        camPitch = mc.player.getPitch();
 
         dummy = new OtherClientPlayerEntity(mc.world, mc.player.getGameProfile());
         dummy.copyPositionAndRotation(mc.player);
-        dummy.setHeadYaw(mc.player.getHeadYaw());
-        dummy.setBodyYaw(mc.player.getBodyYaw());
+        dummy.setHeadYaw(camYaw);
+        dummy.setBodyYaw(camYaw);
         dummy.noClip = noClip.isEnabled();
         dummy.getAbilities().flying = true;
         dummy.getAbilities().allowFlying = true;
@@ -51,43 +60,49 @@ public final class FreecamModule extends Module {
         if (mc != null) {
             if (mc.player != null) {
                 mc.setCameraEntity(mc.player);
-                if (originalPlayerPos != null) {
-                    mc.player.setPosition(originalPlayerPos.x, originalPlayerPos.y, originalPlayerPos.z);
-                    mc.player.setVelocity(0, 0, 0);
-                    mc.player.setYaw(originalYaw);
-                    mc.player.setPitch(originalPitch);
-                }
             }
             if (dummy != null) {
-                dummy.discard();
+                try {
+                    dummy.discard();
+                } catch (Throwable ignored) {}
                 dummy = null;
             }
         }
-        originalPlayerPos = null;
+        startWorld = null;
+    }
+
+    public void updateLookDelta(double dx, double dy) {
+        if (!isFreecamActive()) return;
+        camYaw += (float) (dx * 0.15);
+        camPitch = Math.max(-89.5f, Math.min(89.5f, camPitch + (float) (dy * 0.15)));
+        if (dummy != null) {
+            dummy.setYaw(camYaw);
+            dummy.setPitch(camPitch);
+            dummy.setHeadYaw(camYaw);
+            dummy.setBodyYaw(camYaw);
+        }
     }
 
     @Override
     public void onTick(MinecraftClient mc) {
-        if (!isEnabled() || mc.player == null || dummy == null) return;
-
-        if (freezePlayer.isEnabled() && originalPlayerPos != null) {
-            mc.player.setVelocity(0.0, 0.0, 0.0);
-            mc.player.setPosition(originalPlayerPos.x, originalPlayerPos.y, originalPlayerPos.z);
-            if (mc.player.input != null) {
-                mc.player.input.playerInput = PlayerInput.DEFAULT;
-            }
+        if (!isEnabled() || mc == null || mc.player == null || mc.world == null || dummy == null) return;
+        if (mc.world != startWorld) {
+            setEnabled(false);
+            return;
         }
 
-        // Full mouse rotation synchronization:
-        dummy.setYaw(mc.player.getYaw());
-        dummy.setPitch(mc.player.getPitch());
-        dummy.setHeadYaw(mc.player.getYaw());
-        dummy.setBodyYaw(mc.player.getYaw());
+        if (freezePlayer.isEnabled() && mc.player.input != null) {
+            mc.player.input.playerInput = PlayerInput.DEFAULT;
+        }
 
+        dummy.setYaw(camYaw);
+        dummy.setPitch(camPitch);
+        dummy.setHeadYaw(camYaw);
+        dummy.setBodyYaw(camYaw);
         dummy.noClip = noClip.isEnabled();
         dummy.getAbilities().flying = true;
 
-        double speed = flySpeed.asFloat() * 0.7;
+        double speed = flySpeed.asFloat() * 0.65;
         double forward = 0;
         double strafe = 0;
         double up = 0;
@@ -99,12 +114,11 @@ public final class FreecamModule extends Module {
         if (mc.options.jumpKey.isPressed()) up += 1;
         if (mc.options.sneakKey.isPressed()) up -= 1;
 
-        double yawRad = Math.toRadians(dummy.getYaw());
+        double yawRad = Math.toRadians(camYaw);
         double dx = (strafe * Math.cos(yawRad) - forward * Math.sin(yawRad)) * speed;
         double dz = (forward * Math.cos(yawRad) + strafe * Math.sin(yawRad)) * speed;
         double dy = up * speed;
 
-        // Smooth positional updates with proper interpolation anchor
         dummy.lastX = dummy.getX();
         dummy.lastY = dummy.getY();
         dummy.lastZ = dummy.getZ();
@@ -117,12 +131,7 @@ public final class FreecamModule extends Module {
     }
 
     public void syncCameraRotation(float yaw, float pitch) {
-        if (dummy != null) {
-            dummy.setYaw(yaw);
-            dummy.setPitch(pitch);
-            dummy.setHeadYaw(yaw);
-            dummy.setBodyYaw(yaw);
-        }
+        // Managed directly via EntityLookHook updateLookDelta
     }
 
     public boolean isFreecamActive() {

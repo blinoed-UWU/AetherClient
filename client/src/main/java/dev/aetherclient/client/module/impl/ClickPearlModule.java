@@ -30,7 +30,7 @@ public final class ClickPearlModule extends Module {
     private int ticksInPhase = 0;
 
     public ClickPearlModule() {
-        super("click_pearl", "Быстрый перл", "Безопасный бросок эндер-жемчуга из хотбара без флагов античита (GrimAC/Matrix)", Category.COMBAT);
+        super("click_pearl", "Быстрый перл", "Безопасный бросок эндер-жемчуга из хотбара без флагов античита (GrimAC/Matrix)", Category.UTILITY);
         setEn("Click Pearl", "Anticheat-safe legit pearl thrower from hotbar");
     }
 

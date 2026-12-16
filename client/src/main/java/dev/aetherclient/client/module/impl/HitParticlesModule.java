@@ -32,7 +32,7 @@ public final class HitParticlesModule extends Module {
     public final BooleanSetting fadeScale = addSetting(new BooleanSetting("fade_scale", "Уменьшение при затухании", true).withEn("Fade Scale"));
 
     public HitParticlesModule() {
-        super("hit_particles", "Искры удара", "Вспышка стилизованных частиц при атаке по цели с физикой, гравитацией и отскоком", Category.VISUAL);
+        super("hit_particles", "Искры удара", "Вспышка стилизованных частиц при атаке по цели с физикой, гравитацией и отскоком", Category.PLAYER);
         setEn("Hit Particles", "Burst of stylized particles when attacking entities with physics, gravity and bounce");
     }
 }

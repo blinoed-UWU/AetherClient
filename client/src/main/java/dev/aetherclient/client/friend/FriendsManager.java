@@ -5,9 +5,11 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
 
 import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 import java.util.Set;
 import java.util.TreeSet;
@@ -16,11 +18,11 @@ public final class FriendsManager {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static FriendsManager instance;
 
-    private final File file;
+    private final Path file;
     private final Set<String> friends = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
     public FriendsManager(File rootDir) {
-        this.file = new File(rootDir, "friends.json");
+        this.file = new File(rootDir, "friends.json").toPath();
         instance = this;
         load();
     }
@@ -58,9 +60,10 @@ public final class FriendsManager {
     }
 
     public synchronized void load() {
-        if (!file.exists()) return;
-        try (FileReader reader = new FileReader(file, StandardCharsets.UTF_8)) {
-            Set<String> loaded = GSON.fromJson(reader, new TypeToken<Set<String>>(){}.getType());
+        if (!Files.exists(file)) return;
+        try {
+            String raw = Files.readString(file, StandardCharsets.UTF_8);
+            Set<String> loaded = GSON.fromJson(raw, new TypeToken<Set<String>>() {}.getType());
             if (loaded != null) {
                 friends.clear();
                 for (String s : loaded) {
@@ -75,13 +78,21 @@ public final class FriendsManager {
     }
 
     public synchronized void save() {
+        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
         try {
-            File parent = file.getParentFile();
-            if (parent != null && !parent.exists()) parent.mkdirs();
-            try (FileWriter writer = new FileWriter(file, StandardCharsets.UTF_8)) {
-                GSON.toJson(friends, writer);
+            Path parent = file.getParent();
+            if (parent != null) Files.createDirectories(parent);
+            Files.writeString(tmp, GSON.toJson(friends), StandardCharsets.UTF_8);
+            try {
+                Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException atomicUnsupported) {
+                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (Throwable t) {
+            try {
+                Files.deleteIfExists(tmp);
+            } catch (IOException ignored) {
+            }
             System.err.println("[AetherClient] Failed to save friends: " + t.getMessage());
         }
     }

@@ -13,6 +13,7 @@ object LauncherStateStore {
         encodeDefaults = true
     }
 
+    @Synchronized
     fun load(): LoaderSettings {
         val file = LauncherPaths.stateFile
         if (!Files.exists(file)) {
@@ -27,6 +28,7 @@ object LauncherStateStore {
         }
     }
 
+    @Synchronized
     fun save(settings: LoaderSettings) {
         Files.createDirectories(LauncherPaths.rootDir)
         val file = LauncherPaths.stateFile

@@ -28,7 +28,7 @@ public final class TrailsModule extends Module {
     public final NumberSetting yOffset = addSetting(new NumberSetting("y_offset", "Смещение по высоте", 0.1, -0.4, 1.4, 0.05).withEn("Height Offset"));
 
     public TrailsModule() {
-        super("trails", "Шлейф", "Плавная неоновая 3D лента и световой след за игроком в стиле Liquid Glass", Category.VISUAL);
+        super("trails", "Шлейф", "Плавная неоновая 3D лента и световой след за игроком в стиле Liquid Glass", Category.PLAYER);
         setEn("Trails", "Smooth glowing 3D ribbon and light trail behind player in Liquid Glass style");
     }
 }

@@ -16,8 +16,11 @@ public final class Render2D {
     public enum IconType {
         ALL,
         VISUAL,
+        WORLD,
+        PLAYER,
         HUD,
         COMBAT,
+        UTILITY,
         CLIENT,
         SEARCH,
         MODULES,
@@ -37,7 +40,25 @@ public final class Render2D {
         USER,
         RADAR,
         POTION,
-        HEART
+        HEART,
+        WAYPOINT,
+        CHAT,
+        CAMERA,
+        HAND,
+        SOUND,
+        STAR,
+        STAR_FILLED,
+        GEAR,
+        COPY,
+        TRASH,
+        PLUS,
+        CHECK,
+        RESET,
+        FIRE,
+        FOOD,
+        TNT,
+        FOLDER,
+        THEME
     }
 
     public static void drawRoundedRect(long vg, float x, float y, float w, float h, float r, int argb) {
@@ -141,12 +162,38 @@ public final class Render2D {
             float cursorX, float cursorY,
             float spotlightStrength
     ) {
+        drawLiquidGlassPanel(engine, x, y, w, h, radius, screenW, screenH, palette, glassOpacity,
+                cursorX, cursorY, spotlightStrength, true);
+    }
+
+    public static void drawHudGlass(
+            NanoVgEngine engine,
+            float x, float y, float w, float h, float radius,
+            float screenW, float screenH,
+            AetherPalette palette,
+            float glassOpacity
+    ) {
+        drawLiquidGlassPanel(engine, x, y, w, h, radius, screenW, screenH, palette, glassOpacity,
+                0f, 0f, 0f, engine.isBlurAllowedForHud());
+    }
+
+    public static void drawLiquidGlassPanel(
+            NanoVgEngine engine,
+            float x, float y, float w, float h, float radius,
+            float screenW, float screenH,
+            AetherPalette palette,
+            float glassOpacity,
+            float cursorX, float cursorY,
+            float spotlightStrength,
+            boolean allowBlur
+    ) {
         long vg = engine.handle();
         float r = Math.min(radius, Math.min(w, h) * 0.5f);
 
-        drawShadow(vg, x, y, w, h, r, 24f, palette.darkMode ? 0x6A000000 : 0x36000000);
+        float shadowFeather = Math.min(18f, Math.max(6f, h * 0.32f));
+        drawShadow(vg, x, y, w, h, r, shadowFeather, palette.darkMode ? 0x4E000000 : 0x26000000);
 
-        int blurImg = engine.blurImage();
+        int blurImg = allowBlur ? engine.blurImage() : 0;
         if (blurImg != 0 && screenW > 0 && screenH > 0) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 NVGPaint blurPaint = NVGPaint.malloc(stack);
@@ -158,41 +205,41 @@ public final class Render2D {
             }
         }
 
-        int tintAlpha = Math.round(Math.max(40f, Math.min(235f, glassOpacity * 255f)));
-        int topTint = AetherPalette.withAlpha(palette.surfaceContainerHigh, Math.min(240, tintAlpha + 16));
+        int tintAlpha = Math.round(Math.max(55f, Math.min(242f, glassOpacity * 255f)));
+        int topTint = AetherPalette.withAlpha(palette.surfaceContainerHigh, Math.min(246, tintAlpha + 10));
         int bottomTint = AetherPalette.withAlpha(palette.surfaceContainer, tintAlpha);
         drawRoundedGradient(vg, x, y, w, h, r, topTint, bottomTint, true);
 
-        // Specular top sheen for Liquid Glass depth
-        int sheenTop = palette.darkMode ? 0x26FFFFFF : 0x55FFFFFF;
-        int sheenMid = 0x00FFFFFF;
-        drawRoundedGradient(vg, x, y, w, Math.min(h * 0.42f, 64f), r, sheenTop, sheenMid, true);
+        // Subtle full-height light falloff (no bisecting inner capsule)
+        int sheenTop = palette.darkMode ? 0x10FFFFFF : 0x30FFFFFF;
+        drawRoundedGradient(vg, x, y, w, h, r, sheenTop, 0x00FFFFFF, true);
 
-        // Cursor-tracking spotlight
+        // Restrained cursor-tracking ambient highlight
         if (spotlightStrength > 0.01f) {
-            int glowAlpha = Math.round(Math.min(68f, spotlightStrength * 58f));
+            int glowAlpha = Math.round(Math.min(40f, spotlightStrength * 36f));
             drawRadialGlowInRoundedRect(
                     vg, x, y, w, h, r,
-                    cursorX, cursorY, 4f, 150f,
+                    cursorX, cursorY, 4f, 160f,
                     AetherPalette.withAlpha(palette.primary, glowAlpha)
             );
         }
 
-        // Specular outer glass border with cursor rim reflection
-        int baseBorder = palette.darkMode ? 0x36FFFFFF : 0x52FFFFFF;
-        drawRoundedOutline(vg, x + 0.5f, y + 0.5f, w - 1f, h - 1f, Math.max(0f, r - 0.5f), 1.1f, baseBorder);
+        // Crisp hairline border
+        int baseBorder = palette.darkMode ? 0x22FFFFFF : 0x24000000;
+        drawRoundedOutline(vg, x + 0.45f, y + 0.45f, w - 0.9f, h - 0.9f, Math.max(0f, r - 0.45f), 0.85f, baseBorder);
         if (spotlightStrength > 0.05f) {
             drawRadialHoverOutline(
-                    vg, x + 0.5f, y + 0.5f, w - 1f, h - 1f, Math.max(0f, r - 0.5f), 1.25f,
-                    cursorX, cursorY, 175f,
-                    AetherPalette.withAlpha(palette.primary, 130),
+                    vg, x + 0.45f, y + 0.45f, w - 0.9f, h - 0.9f, Math.max(0f, r - 0.45f), 1.05f,
+                    cursorX, cursorY, 165f,
+                    AetherPalette.withAlpha(palette.primary, 92),
                     0x00FFFFFF
             );
         }
     }
 
     /**
-     * Frosted Glass + Liquid Glass + Material 3 tonal card for sub-panels, module tiles, and navigation rails.
+     * Minimalist tonal elevation surface for sub-panels and module cards inside an already-blurred modal.
+     * Intentionally never re-samples the raw world blur texture so parent glass tint stays deep and legible.
      */
     public static void drawFrostedGlassCard(
             NanoVgEngine engine,
@@ -206,50 +253,29 @@ public final class Render2D {
         long vg = engine.handle();
         float r = Math.min(radius, Math.min(w, h) * 0.5f);
 
-        int blurImg = engine.blurImage();
-        if (blurImg != 0 && screenW > 0 && screenH > 0) {
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                NVGPaint blurPaint = NVGPaint.malloc(stack);
-                NanoVG.nvgImagePattern(vg, 0f, 0f, screenW, screenH, 0f, blurImg, 0.72f, blurPaint);
-                NanoVG.nvgBeginPath(vg);
-                NanoVG.nvgRoundedRect(vg, x, y, w, h, r);
-                NanoVG.nvgFillPaint(vg, blurPaint);
-                NanoVG.nvgFill(vg);
-            }
-        }
+        int idleFill = palette.darkMode ? 0x0DFFFFFF : 0x7AFFFFFF;
+        int hoverFill = palette.darkMode ? 0x17FFFFFF : 0xA8FFFFFF;
+        int activeFill = AetherPalette.withAlpha(palette.primary, palette.darkMode ? 34 : 28);
+        int baseFill = AetherPalette.lerpArgb(idleFill, hoverFill, Math.max(0f, Math.min(1f, hoverMix)));
+        int finalFill = AetherPalette.lerpArgb(baseFill, activeFill, Math.max(0f, Math.min(1f, activeMix)));
+        drawRoundedRect(vg, x, y, w, h, r, finalFill);
 
-        int baseTop = AetherPalette.withAlpha(palette.surfaceContainerHigh, palette.darkMode ? 148 : 186);
-        int baseBot = AetherPalette.withAlpha(palette.surfaceContainer, palette.darkMode ? 132 : 170);
-        int activeTop = AetherPalette.withAlpha(palette.primaryContainer, palette.darkMode ? 168 : 206);
-        int activeBot = AetherPalette.withAlpha(palette.secondaryContainer, palette.darkMode ? 145 : 185);
-        float mix = Math.max(0f, Math.min(1f, activeMix * 0.85f + hoverMix * 0.15f));
-        drawRoundedGradient(vg, x, y, w, h, r,
-                AetherPalette.lerpArgb(baseTop, activeTop, mix),
-                AetherPalette.lerpArgb(baseBot, activeBot, mix),
-                true);
-
-        // Top glass specular sheen
-        int sheenTop = palette.darkMode ? (0x1DFFFFFF + (Math.round(hoverMix * 16f) << 24)) : 0x4CFFFFFF;
-        drawRoundedGradient(vg, x + 0.5f, y + 0.5f, w - 1f, Math.min(h * 0.45f, 22f),
-                Math.max(0f, r - 0.5f), sheenTop, 0x00FFFFFF, true);
-
-        // Liquid Glass cursor glow
         if (hoverMix > 0.02f) {
-            drawRadialGlowInRoundedRect(vg, x, y, w, h, r, cursorX, cursorY, 2f, 96f,
-                    AetherPalette.withAlpha(palette.primary, Math.round(hoverMix * 60f)));
+            drawRadialGlowInRoundedRect(vg, x, y, w, h, r, cursorX, cursorY, 2f, 90f,
+                    AetherPalette.withAlpha(palette.primary, Math.round(hoverMix * 32f)));
         }
 
-        // Frosted rim border + reactive cursor highlight
-        int idleStroke = palette.darkMode ? 0x2EFFFFFF : 0x48FFFFFF;
-        int activeStroke = AetherPalette.withAlpha(palette.primary, 175);
-        int borderCol = AetherPalette.lerpArgb(idleStroke, activeStroke, Math.max(activeMix * 0.7f, hoverMix * 0.85f));
-        drawRoundedOutline(vg, x + 0.5f, y + 0.5f, w - 1f, h - 1f, Math.max(0f, r - 0.5f), 0.95f, borderCol);
+        int idleStroke = palette.darkMode ? 0x15FFFFFF : 0x18000000;
+        int activeStroke = AetherPalette.withAlpha(palette.primary, palette.darkMode ? 115 : 135);
+        int borderCol = AetherPalette.lerpArgb(idleStroke, activeStroke,
+                Math.max(activeMix * 0.85f, hoverMix * 0.55f));
+        drawRoundedOutline(vg, x + 0.45f, y + 0.45f, w - 0.9f, h - 0.9f, Math.max(0f, r - 0.45f), 0.85f, borderCol);
 
         if (hoverMix > 0.04f) {
             drawRadialHoverOutline(
-                    vg, x + 0.5f, y + 0.5f, w - 1f, h - 1f, Math.max(0f, r - 0.5f), 1.35f,
-                    cursorX, cursorY, 92f,
-                    AetherPalette.withAlpha(palette.primary, Math.round(hoverMix * 210f)),
+                    vg, x + 0.45f, y + 0.45f, w - 0.9f, h - 0.9f, Math.max(0f, r - 0.45f), 1.0f,
+                    cursorX, cursorY, 85f,
+                    AetherPalette.withAlpha(palette.primary, Math.round(hoverMix * 115f)),
                     0x00FFFFFF
             );
         }
@@ -850,6 +876,183 @@ public final class Render2D {
                     NanoVG.nvgMoveTo(vg, cx, cy + size * 0.36f);
                     NanoVG.nvgBezierTo(vg, cx - size * 0.44f, cy + size * 0.04f, cx - size * 0.36f, cy - size * 0.34f, cx, cy - size * 0.12f);
                     NanoVG.nvgBezierTo(vg, cx + size * 0.36f, cy - size * 0.34f, cx + size * 0.44f, cy + size * 0.04f, cx, cy + size * 0.36f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case WORLD -> {
+                    float r = size * 0.38f;
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgCircle(vg, cx, cy, r);
+                    NanoVG.nvgMoveTo(vg, cx - r, cy);
+                    NanoVG.nvgLineTo(vg, cx + r, cy);
+                    NanoVG.nvgEllipse(vg, cx, cy, r * 0.46f, r);
+                    NanoVG.nvgStroke(vg);
+                }
+                case PLAYER -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgCircle(vg, cx, cy - size * 0.20f, size * 0.16f);
+                    NanoVG.nvgMoveTo(vg, cx - size * 0.30f, cy + size * 0.34f);
+                    NanoVG.nvgQuadTo(vg, cx, cy + size * 0.02f, cx + size * 0.30f, cy + size * 0.34f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case UTILITY -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.68f, cy + h * 0.68f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.22f, cy - h * 0.22f);
+                    NanoVG.nvgArc(vg, cx + h * 0.42f, cy - h * 0.42f, size * 0.20f,
+                            (float) (Math.PI * 0.25), (float) (Math.PI * 1.75), NanoVG.NVG_CW);
+                    NanoVG.nvgStroke(vg);
+                }
+                case WAYPOINT -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgMoveTo(vg, cx, cy + h * 0.85f);
+                    NanoVG.nvgQuadTo(vg, cx - h * 0.72f, cy + h * 0.10f, cx - h * 0.62f, cy - h * 0.25f);
+                    NanoVG.nvgArc(vg, cx, cy - h * 0.25f, h * 0.62f, (float) Math.PI, 0f, NanoVG.NVG_CW);
+                    NanoVG.nvgQuadTo(vg, cx + h * 0.72f, cy + h * 0.10f, cx, cy + h * 0.85f);
+                    NanoVG.nvgStroke(vg);
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgCircle(vg, cx, cy - h * 0.25f, size * 0.11f);
+                    NanoVG.nvgFill(vg);
+                }
+                case CHAT -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgRoundedRect(vg, cx - h * 0.82f, cy - h * 0.68f, size * 0.82f, size * 0.62f, 2.6f);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.40f, cy + h * 0.56f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.65f, cy + h * 0.85f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.10f, cy + h * 0.56f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case CAMERA -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgRoundedRect(vg, cx - h * 0.84f, cy - h * 0.48f, size * 0.84f, size * 0.62f, 2.2f);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.35f, cy - h * 0.48f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.20f, cy - h * 0.76f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.20f, cy - h * 0.76f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.35f, cy - h * 0.48f);
+                    NanoVG.nvgStroke(vg);
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgCircle(vg, cx, cy + h * 0.12f, size * 0.16f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case HAND -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.55f, cy + h * 0.68f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.68f, cy - h * 0.68f);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.18f, cy - h * 0.18f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.32f, cy + h * 0.32f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case SOUND -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.72f, cy - h * 0.25f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.32f, cy - h * 0.25f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.08f, cy - h * 0.62f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.08f, cy + h * 0.62f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.32f, cy + h * 0.25f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.72f, cy + h * 0.25f);
+                    NanoVG.nvgClosePath(vg);
+                    NanoVG.nvgStroke(vg);
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgArc(vg, cx + h * 0.18f, cy, size * 0.22f, (float) (-Math.PI * 0.35), (float) (Math.PI * 0.35), NanoVG.NVG_CW);
+                    NanoVG.nvgStroke(vg);
+                }
+                case STAR, STAR_FILLED -> {
+                    float ro = size * 0.42f;
+                    float ri = size * 0.18f;
+                    NanoVG.nvgBeginPath(vg);
+                    for (int i = 0; i < 10; i++) {
+                        double a = -Math.PI * 0.5 + i * (Math.PI / 5.0);
+                        float rr = (i % 2 == 0) ? ro : ri;
+                        float px = cx + (float) Math.cos(a) * rr;
+                        float py = cy + (float) Math.sin(a) * rr;
+                        if (i == 0) NanoVG.nvgMoveTo(vg, px, py);
+                        else NanoVG.nvgLineTo(vg, px, py);
+                    }
+                    NanoVG.nvgClosePath(vg);
+                    if (icon == IconType.STAR_FILLED) NanoVG.nvgFill(vg);
+                    else NanoVG.nvgStroke(vg);
+                }
+                case GEAR -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgCircle(vg, cx, cy, size * 0.17f);
+                    NanoVG.nvgStroke(vg);
+                    NanoVG.nvgBeginPath(vg);
+                    for (int i = 0; i < 6; i++) {
+                        double a = i * (Math.PI / 3.0);
+                        NanoVG.nvgMoveTo(vg, cx + (float) Math.cos(a) * size * 0.26f, cy + (float) Math.sin(a) * size * 0.26f);
+                        NanoVG.nvgLineTo(vg, cx + (float) Math.cos(a) * size * 0.42f, cy + (float) Math.sin(a) * size * 0.42f);
+                    }
+                    NanoVG.nvgStroke(vg);
+                }
+                case COPY -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgRoundedRect(vg, cx - h * 0.45f, cy - h * 0.45f, size * 0.62f, size * 0.68f, 1.8f);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.72f, cy + h * 0.25f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.72f, cy - h * 0.72f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.25f, cy - h * 0.72f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case TRASH -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.70f, cy - h * 0.45f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.70f, cy - h * 0.45f);
+                    NanoVG.nvgRoundedRect(vg, cx - h * 0.50f, cy - h * 0.45f, size * 0.50f, size * 0.66f, 1.4f);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.24f, cy - h * 0.72f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.24f, cy - h * 0.72f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case PLUS -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.65f, cy);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.65f, cy);
+                    NanoVG.nvgMoveTo(vg, cx, cy - h * 0.65f);
+                    NanoVG.nvgLineTo(vg, cx, cy + h * 0.65f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case CHECK -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.65f, cy + h * 0.04f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.14f, cy + h * 0.55f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.70f, cy - h * 0.50f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case RESET -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgArc(vg, cx, cy, size * 0.34f, (float) (-Math.PI * 0.8), (float) (Math.PI * 0.75), NanoVG.NVG_CW);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.75f, cy - h * 0.42f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.42f, cy - h * 0.42f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.42f, cy - h * 0.75f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case FIRE, TNT -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgMoveTo(vg, cx, cy - h * 0.82f);
+                    NanoVG.nvgQuadTo(vg, cx + h * 0.75f, cy, cx + h * 0.45f, cy + h * 0.68f);
+                    NanoVG.nvgQuadTo(vg, cx, cy + h * 0.90f, cx - h * 0.45f, cy + h * 0.68f);
+                    NanoVG.nvgQuadTo(vg, cx - h * 0.75f, cy, cx, cy - h * 0.82f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case FOOD -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgCircle(vg, cx, cy, size * 0.34f);
+                    NanoVG.nvgMoveTo(vg, cx, cy - size * 0.34f);
+                    NanoVG.nvgLineTo(vg, cx + size * 0.16f, cy - size * 0.50f);
+                    NanoVG.nvgStroke(vg);
+                }
+                case FOLDER -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgMoveTo(vg, cx - h * 0.82f, cy - h * 0.55f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.18f, cy - h * 0.55f);
+                    NanoVG.nvgLineTo(vg, cx, cy - h * 0.32f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.82f, cy - h * 0.32f);
+                    NanoVG.nvgLineTo(vg, cx + h * 0.82f, cy + h * 0.65f);
+                    NanoVG.nvgLineTo(vg, cx - h * 0.82f, cy + h * 0.65f);
+                    NanoVG.nvgClosePath(vg);
+                    NanoVG.nvgStroke(vg);
+                }
+                case THEME -> {
+                    NanoVG.nvgBeginPath(vg);
+                    NanoVG.nvgArc(vg, cx, cy, size * 0.36f, (float) (-Math.PI * 0.25), (float) (Math.PI * 1.15), NanoVG.NVG_CW);
+                    NanoVG.nvgQuadTo(vg, cx - size * 0.05f, cy - size * 0.05f, cx + size * 0.25f, cy - size * 0.25f);
                     NanoVG.nvgStroke(vg);
                 }
                 default -> {
