@@ -27,6 +27,7 @@ public final class NanoVgEngine {
     private int blurImage = 0;
     private int lastBlurTex = 0;
     private float blurIdleSec = 0f;
+    private long lastBlurIdleNs = 0L;
     private boolean blurAllowedForHud = false;
 
     private final KawaseBlur kawaseBlur = new KawaseBlur();
@@ -68,10 +69,11 @@ public final class NanoVgEngine {
 
     public void updateBlurTexture(int sourceFbo, int fbWidth, int fbHeight, float blurRadius) {
         if (vg == 0L || fbWidth <= 0 || fbHeight <= 0 || blurRadius <= 0.1f) {
-            clearBlurTexture(0f);
+            clearBlurTexture();
             return;
         }
         blurIdleSec = 0f;
+        lastBlurIdleNs = 0L;
         boolean recreated = kawaseBlur.renderBlur(sourceFbo, fbWidth, fbHeight, blurRadius);
         int tex = kawaseBlur.getOutputTexture();
         if (tex != 0 && (recreated || blurImage == 0 || tex != lastBlurTex)) {
@@ -91,7 +93,16 @@ public final class NanoVgEngine {
     }
 
     public void clearBlurTexture() {
-        clearBlurTexture(0f);
+        long nowNs = System.nanoTime();
+        float dt = 0f;
+        if (lastBlurIdleNs != 0L) {
+            long deltaNs = nowNs - lastBlurIdleNs;
+            if (deltaNs > 0L) {
+                dt = Math.min(10.0f, deltaNs / 1_000_000_000.0f);
+            }
+        }
+        lastBlurIdleNs = nowNs;
+        clearBlurTexture(dt);
     }
 
     public void clearBlurTexture(float dt) {
@@ -100,13 +111,22 @@ public final class NanoVgEngine {
         }
         blurImage = 0;
         lastBlurTex = 0;
+        if (!kawaseBlur.hasAllocatedBuffers()) {
+            blurIdleSec = 0f;
+            return;
+        }
         if (dt > 0f) {
             blurIdleSec += dt;
             if (blurIdleSec > 2.5f) {
-                kawaseBlur.destroy();
+                kawaseBlur.releaseBuffers();
                 blurIdleSec = 0f;
+                lastBlurIdleNs = 0L;
             }
         }
+    }
+
+    public void clearTextureCaches() {
+        textureBridge.clear(vg);
     }
 
     public void setBlurAllowedForHud(boolean allowed) {
@@ -164,6 +184,7 @@ public final class NanoVgEngine {
         }
         lastBlurTex = 0;
         blurIdleSec = 0f;
+        lastBlurIdleNs = 0L;
         kawaseBlur.destroy();
         if (fontRegularBuffer != null) {
             MemoryUtil.memFree(fontRegularBuffer);

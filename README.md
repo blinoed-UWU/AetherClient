@@ -13,6 +13,7 @@
 **Minimalist Liquid Glass Minecraft 1.21.11 Fabric Client & Native Desktop Launcher**
 
 [![GitHub Release](https://img.shields.io/github/v/release/blinoed-UWU/AetherClient?style=for-the-badge&logo=github&color=7c4dff)](https://github.com/blinoed-UWU/AetherClient/releases/latest)
+[![Interactive Web Studio](https://img.shields.io/badge/Web_Studio-Live_Demo-7c5cff?style=for-the-badge&logo=googlechrome&logoColor=white)](https://blinoed-UWU.github.io/AetherClient/)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.21.11-brightgreen?style=for-the-badge&logo=minecraft)](https://fabricmc.net/)
 [![Fabric](https://img.shields.io/badge/Modloader-Fabric-orange?style=for-the-badge&logo=fabric)](https://fabricmc.net/)
 [![Java](https://img.shields.io/badge/Java-21%2B-blue?style=for-the-badge&logo=openjdk)](https://openjdk.org/)
@@ -20,9 +21,9 @@
 [![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=for-the-badge&logo=linux)](https://github.com/blinoed-UWU/AetherClient/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-success?style=for-the-badge)](LICENSE)
 
-*Hardware-accelerated NanoVG rendering, Dual Kawase Blur shaders, 69 modules across 6 categories, 19 HUD widgets with live Minecraft textures/skins, and a Mixin-safe selective JVM bytecode agent.*
+*Hardware-accelerated NanoVG rendering, Dual Kawase Blur shaders, 77 modules (854 settings) across 6 categories, 23 HUD widgets with live Minecraft textures/skins, Mixin-safe selective JVM bytecode agent, and an interactive browser studio.*
 
-[Features](#-key-features) • [Installation](#-installation) • [Build from Source](#-building-from-source) • [Architecture](#-architecture) • [Configuration](#-configuration--controls) • [Releases](https://github.com/blinoed-UWU/AetherClient/releases/latest)
+[Live Web Studio](https://blinoed-UWU.github.io/AetherClient/) • [Features](#-key-features) • [Installation](#-installation) • [Build from Source](#-building-from-source) • [Architecture](#-architecture) • [Configuration](#-configuration--controls) • [Releases](https://github.com/blinoed-UWU/AetherClient/releases/latest)
 
 ---
 
@@ -30,18 +31,27 @@
 
 ## ✨ Key Features
 
-### 💎 Minimalist Liquid Glass ClickGUI & HUD Editor (`680×440`)
-- **NanoVG Hardware Vector Engine + Dual Kawase Blur**: Crisp anti-aliased typography (`Inter` / `Noto`), smooth animations, and GPU-accelerated background blur isolated from Blaze3D via `GlStateGuard`.
-- **Redesigned `680×440` ClickGUI**: 6 clean tabs (`VISUAL`, `WORLD`, `PLAYER`, `HUD`, `UTILITY`, `CLIENT`), instant search bar, keybind capture, and an inline **HSB + Alpha + HEX** color picker.
-- **Interactive HUD Editor**: Drag-and-drop positioning with magnetic grid snapping, widget drawer, and mouse scroll wheel scaling.
-- **19 Redesigned HUD Widgets** with real Minecraft item textures & player skin avatars (`McTextureBridge`):
-  - `TargetHud`, `ArmorHud`, `ArmorHudPro`, `InventoryHud`, `CooldownsHud`, `PotionsHud`
-  - `DynamicIslandHud`, `WatermarkHud`, `ArrayListHud`, `RadarHud`, `CompassHud`, `FpsPingGraphHud`
-  - `KeystrokesHud`, `SpeedometerHud`, `SessionStatsHud`, `ComboCounterHud`, `HotkeysHud`, `CoordsHud`, `StatsHud`
+### 🌐 Interactive Web Studio ([blinoed-UWU.github.io/AetherClient](https://blinoed-UWU.github.io/AetherClient/))
+- Try the full **ClickGUI** (7 tabs, HSB + Alpha + HEX picker, 8 live previews, `Ctrl+K` Spotlight) directly in your browser without downloading.
+- Drag, scale, and snap all **23 HUD widgets** over an animated voxel scene (`Aurora`, `Dusk`, `PvP Arena`, `The End`).
+- Browse every single one of the **77 modules and 854 settings** with *what / where / when* docs and 1-click jump into the live ClickGUI.
+- Preview the synced **AetherLauncher v1.3.0** interface in Dark & Light modes.
 
 ---
 
-### 🔮 Visuals, World & Atmosphere (69 Modules across 6 Categories)
+### 💎 Minimalist Liquid Glass ClickGUI & HUD Editor (`720×468`)
+- **NanoVG Hardware Vector Engine + Dual Kawase Blur**: Crisp anti-aliased typography (`Inter` / `Noto`), smooth animations, sculpted frosted glass cards with top-edge specular sheen, and GPU-accelerated background blur isolated from Blaze3D via `GlStateGuard`.
+- **Redesigned `720×468` ClickGUI**: 6 categories + Favorites, instant search & `Ctrl+K` Spotlight, status footer (`N/77 active`, active glass material, dynamic bind & `RMB` reset hints), **8 live NanoVG previews** (`TargetHUD`, `Crosshair`, `Watermark`, `CustomHotbar`, `CustomBossbar`, `ChinaHat`, `CustomScoreboard`, `JumpCircles`), keybind capture, and an inline **HSB + Alpha + HEX** color picker.
+- **Interactive HUD Editor**: Drag-and-drop positioning with magnetic grid snapping, widget drawer, and mouse scroll wheel scaling.
+- **23 Redesigned HUD Widgets** with real Minecraft item textures & player skin avatars (`McTextureBridge`):
+  - `TargetHud`, `ArmorHud`, `ArmorHudPro`, `InventoryHud`, `CooldownsHud`, `PotionsHud`
+  - `DynamicIslandHud`, `WatermarkHud`, `ArrayListHud`, `RadarHud`, `CompassHud`, `FpsPingGraphHud`
+  - `KeystrokesHud`, `SpeedometerHud`, `SessionStatsHud`, `ComboCounterHud`, `HotkeysHud`, `CoordsHud`, `StatsHud`
+  - `ClockMemoryHud`, `ItemCounterHud`, `MediaPlayerHud`, `StopwatchHud`
+
+---
+
+### 🔮 Visuals, World & Atmosphere (77 Modules · 854 Settings across 6 Categories)
 - **World & Camera**:
   - **Waypoints (`WaypointsModule`)**: Distance-scaled 3D world markers and off-screen edge arrows.
   - **Custom Sky (`CustomSky`)**, **Ambience (`Ambience`)**, **Time Changer (`TimeChanger`)**, **Weather (`Weather`)**, **Fullbright (`Fullbright`)**.
@@ -68,8 +78,8 @@
 
 ---
 
-### 🚀 Minimalist Desktop Launcher (`AetherLauncher v1.2.0`, `760×500`)
-- **Clean 2-Column Desktop UI**: Play/Inject, Profiles & Friends Manager, Live System Diagnostics, and Settings with Material 3 Dynamic Palette Styles (Dark & Light themes).
+### 🚀 Minimalist Desktop Launcher (`AetherLauncher v1.3.0`)
+- **Clean 2-Column Desktop UI**: Play/Inject (with `Ctrl+K` hint), Profiles & Friends Manager (clean `⋯` menu), Live System Diagnostics, and Settings with **live Mini-ClickGUI Theme Preview** & Material 3 Dynamic Palette Styles (Dark & Light themes).
 - **Zero-Setup Dynamic JVM Injection**:
   - Bundles `jdk.attach` (`libattach.so`) directly inside the portable Linux `AppImage` runtime, plus `ProcessHandle.allProcesses()` discovery fallback.
   - Supports **PrismLauncher**, **FreesmLauncher**, **Modrinth App**, and **Official Minecraft** (`instance.cfg` `-javaagent:` patching).
@@ -147,8 +157,8 @@ Compiled outputs:
 
 ```mermaid
 flowchart TD
-    subgraph Launcher ["AetherLauncher v1.2.0 (Compose Desktop / Kotlin)"]
-        UI["Minimalist 760x500 Material 3 UI"]
+    subgraph Launcher ["AetherLauncher v1.3.0 (Compose Desktop / Kotlin)"]
+        UI["Minimalist Liquid Glass Material 3 UI"]
         RADAR["Process Radar (HotSpot Attach + ProcessHandle)"]
         IM["InstanceManager (Prism / Freesm / Modrinth)"]
         UPDATER["UpdateManager (GitHub Releases OTA)"]
@@ -163,7 +173,7 @@ flowchart TD
         subgraph Knot ["KnotClassLoader (Fabric + Mods)"]
             MINECRAFT["Minecraft 1.21.11 (22 Hooked Classes)"]
             BRIDGE["AetherBridge (Bootstrap ClassLoader)"]
-            CLIENT["AetherClient Core (69 Modules / 19 HUDs)"]
+            CLIENT["AetherClient Core (77 Modules / 23 HUDs)"]
             NVG["NanoVG + Dual Kawase Blur + McTextureBridge"]
             GUARD["GlStateGuard (Blaze3D Isolation)"]
         end

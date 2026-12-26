@@ -1,5 +1,6 @@
 package dev.aetherclient.client.hud.impl;
 
+import dev.aetherclient.client.AetherClientMain;
 import dev.aetherclient.client.hud.HudElement;
 import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.impl.HudModule;
@@ -21,6 +22,10 @@ public final class StatsHud extends HudElement {
     private final NameProtectModule nameProtect;
     private final long sessionStartMs = System.currentTimeMillis();
     private float smoothWidth = 164f;
+
+    private long preparedFrameId = -1L;
+    private String preparedText = "";
+    private float preparedTargetWidth = 164f;
 
     public StatsHud(HudModule hudModule, NameProtectModule nameProtect) {
         super("stats", "Статус и скорость", 0.012f, 0.165f);
@@ -48,8 +53,8 @@ public final class StatsHud extends HudElement {
 
     private String buildText(MinecraftClient mc) {
         double bps = 0.0;
-        String dir = "N";
-        if (mc.player != null) {
+        String dir = I18n.tr("С", "N");
+        if (mc != null && mc.player != null) {
             double dx = mc.player.getX() - mc.player.lastRenderX;
             double dz = mc.player.getZ() - mc.player.lastRenderZ;
             bps = Math.hypot(dx, dz) * 20.0;
@@ -59,8 +64,11 @@ public final class StatsHud extends HudElement {
         }
         long sec = Math.max(0L, (System.currentTimeMillis() - sessionStartMs) / 1000L);
         String time = formatDuration(sec);
-        String user = mc.player != null ? nameProtect.mask(mc.player.getName().getString()) : "Player";
-        return String.format(Locale.ROOT, "%s  ·  %.1f BPS  ·  %s  ·  %s", user, bps, dir, time);
+        String user = (mc != null && mc.player != null)
+                ? (nameProtect != null ? nameProtect.mask(mc.player.getName().getString()) : mc.player.getName().getString())
+                : "Player";
+        return String.format(Locale.ROOT, "%s  ·  %.1f %s  ·  %s  ·  %s",
+                user, bps, I18n.tr("б/с", "BPS"), dir, time);
     }
 
     private static String formatDuration(long sec) {
@@ -70,14 +78,21 @@ public final class StatsHud extends HudElement {
         return h > 0 ? String.format("%d:%02d:%02d", h, m, s) : String.format("%02d:%02d", m, s);
     }
 
+    private void buildAndMeasure(MinecraftClient mc, long vg) {
+        preparedText = buildText(mc);
+        preparedTargetWidth = Math.max(128f, Render2D.measureTextBold(vg, preparedText, 9.6f) + 22f);
+    }
+
     @Override
     public void prepareSize(MinecraftClient mc, NanoVgEngine engine) {
         this.elementScale = hudModule.scaleStats.asFloat();
-        String text = buildText(mc);
-        float target = Math.max(128f, Render2D.measureTextBold(engine.handle(), text, 9.6f) + 22f);
-        if (Math.abs(target - smoothWidth) > 24f) smoothWidth = target;
+        buildAndMeasure(mc, engine.handle());
+        if (Math.abs(preparedTargetWidth - smoothWidth) > 24f) {
+            smoothWidth = preparedTargetWidth;
+        }
         this.width = smoothWidth;
         this.height = 26f;
+        preparedFrameId = AetherClientMain.getCurrentFrameId();
     }
 
     @Override
@@ -85,15 +100,20 @@ public final class StatsHud extends HudElement {
             MinecraftClient mc, NanoVgEngine engine, AetherPalette palette,
             float x, float y, float screenW, float screenH, boolean editMode, float dt
     ) {
-        String text = buildText(mc);
         long vg = engine.handle();
-        float target = Math.max(128f, Render2D.measureTextBold(vg, text, 9.6f) + 22f);
-        smoothWidth += (target - smoothWidth) * Math.min(1f, dt * 8f);
+        long frameId = AetherClientMain.getCurrentFrameId();
+        if (preparedFrameId != frameId) {
+            buildAndMeasure(mc, vg);
+        }
+
+        smoothWidth += (preparedTargetWidth - smoothWidth) * Math.min(1f, dt * 8f);
         this.width = smoothWidth;
         this.height = 26f;
 
         Render2D.drawHudGlass(engine, x, y, width, height, 9f, screenW, screenH, palette, hudModule.glassOpacity.asFloat());
-        Render2D.drawTextBold(vg, text, x + width * 0.5f, y + height * 0.5f + 0.3f, 9.6f,
+        Render2D.pushScissor(vg, x + 4f, y, Math.max(10f, width - 8f), height);
+        Render2D.drawTextBold(vg, preparedText, x + width * 0.5f, y + height * 0.5f + 0.3f, 9.6f,
                 palette.onSurface, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+        Render2D.popScissor(vg);
     }
 }

@@ -37,6 +37,7 @@ public final class WorldToScreen {
     private final float[] cornerX = new float[8];
     private final float[] cornerY = new float[8];
     private final float[] cornerZ = new float[8];
+    private final float[] boxSegScratch = new float[4];
     private final MatrixStack bobStack = new MatrixStack();
     private Vec3d camPos = Vec3d.ZERO;
     private float screenW;
@@ -157,6 +158,14 @@ public final class WorldToScreen {
 
     public Vec3d getCamPos() {
         return camPos;
+    }
+
+    public float getScreenWidth() {
+        return screenW;
+    }
+
+    public float getScreenHeight() {
+        return screenH;
     }
 
     /**
@@ -280,7 +289,7 @@ public final class WorldToScreen {
                 }
             }
         } else {
-            float[] seg = scratch.length >= 4 ? scratch : new float[4];
+            float[] seg = (scratch != null && scratch.length >= 4) ? scratch : boxSegScratch;
             for (int[] edge : BOX_EDGES) {
                 int a = edge[0];
                 int b = edge[1];
@@ -339,6 +348,99 @@ public final class WorldToScreen {
     public void projectDirection(double wx, double wy, double wz, Vector3f outView) {
         outView.set((float) (wx - camPos.x), (float) (wy - camPos.y), (float) (wz - camPos.z));
         outView.rotate(invRot);
+    }
+
+    /**
+     * Projects a 3D world point to 2D screen coordinates, cleanly clamping off-screen and behind-camera
+     * targets onto the inner screen rectangle {@code [margin, screenW - margin] x [margin, screenH - margin]}
+     * with zero heap allocations and zero discontinuity across the camera plane.
+     *
+     * @param out4 float[4] = {screenX, screenY, angleRad, onScreenFlag (1.0f if on-screen, 0.0f if edge-clamped)}
+     * @return true if camera/viewport state is valid and {@code out4} was populated
+     */
+    public boolean projectClampedToEdge(double wx, double wy, double wz, float margin, float[] out4) {
+        return projectClampedToEdge(wx, wy, wz, margin, margin, out4);
+    }
+
+    /**
+     * Projects a 3D world point to 2D screen coordinates with independent horizontal/vertical edge margins.
+     *
+     * @param out4 float[4] = {screenX, screenY, angleRad, onScreenFlag (1.0f if on-screen, 0.0f if edge-clamped)}
+     * @return true if camera/viewport state is valid and {@code out4} was populated
+     */
+    public boolean projectClampedToEdge(
+            double wx, double wy, double wz,
+            float marginX, float marginY,
+            float[] out4
+    ) {
+        if (!valid || out4 == null || out4.length < 4 || screenW <= 2f || screenH <= 2f) {
+            return false;
+        }
+        float cx = screenW * 0.5f;
+        float cy = screenH * 0.5f;
+        float mX = Math.max(0f, Math.min(cx - 1f, marginX));
+        float mY = Math.max(0f, Math.min(cy - 1f, marginY));
+        float halfW = Math.max(1f, cx - mX);
+        float halfH = Math.max(1f, cy - mY);
+
+        tmpV1.set((float) (wx - camPos.x), (float) (wy - camPos.y), (float) (wz - camPos.z)).rotate(invRot);
+        float vx = tmpV1.x;
+        float vy = tmpV1.y;
+        float vz = tmpV1.z;
+
+        float dx;
+        float dy;
+        if (vz < -0.001f) {
+            clip.set(vx, vy, vz, 1.0f);
+            clip.mul(projMat);
+            if (clip.w > 0.0005f) {
+                float invW = 1.0f / clip.w;
+                float sx = (clip.x * invW * 0.5f + 0.5f) * screenW;
+                float sy = (0.5f - clip.y * invW * 0.5f) * screenH;
+                if (Float.isFinite(sx) && Float.isFinite(sy)) {
+                    if (sx >= mX && sx <= screenW - mX && sy >= mY && sy <= screenH - mY) {
+                        out4[0] = sx;
+                        out4[1] = sy;
+                        float dcx = sx - cx;
+                        float dcy = sy - cy;
+                        out4[2] = (dcx * dcx + dcy * dcy) > 1e-6f ? (float) Math.atan2(dcy, dcx) : 0f;
+                        out4[3] = 1.0f;
+                        return true;
+                    }
+                    dx = sx - cx;
+                    dy = sy - cy;
+                } else {
+                    dx = vx * projMat.m00() * cx;
+                    dy = -vy * projMat.m11() * cy;
+                }
+            } else {
+                dx = vx * projMat.m00() * cx;
+                dy = -vy * projMat.m11() * cy;
+            }
+        } else {
+            // Target is on or behind the camera plane: project ray using matching FOV/aspect scale
+            // so edge indicators glide smoothly with zero jump as targets cross z_view = 0.
+            dx = vx * projMat.m00() * cx;
+            dy = -vy * projMat.m11() * cy;
+        }
+
+        if (!Float.isFinite(dx) || !Float.isFinite(dy) || (dx * dx + dy * dy) < 1e-6f) {
+            // Directly behind camera: anchor cleanly to bottom center pointing down
+            dx = 0f;
+            dy = 1f;
+        }
+
+        float scaleX = Math.abs(dx) > 1e-6f ? halfW / Math.abs(dx) : Float.MAX_VALUE;
+        float scaleY = Math.abs(dy) > 1e-6f ? halfH / Math.abs(dy) : Float.MAX_VALUE;
+        float t = Math.min(scaleX, scaleY);
+        float ex = Math.max(mX, Math.min(screenW - mX, cx + dx * t));
+        float ey = Math.max(mY, Math.min(screenH - mY, cy + dy * t));
+
+        out4[0] = ex;
+        out4[1] = ey;
+        out4[2] = (float) Math.atan2(ey - cy, ex - cx);
+        out4[3] = 0.0f;
+        return true;
     }
 
     /**

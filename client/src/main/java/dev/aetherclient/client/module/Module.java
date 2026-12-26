@@ -27,12 +27,10 @@ public abstract class Module {
     public boolean favorite;
     public float toggleAnim;
     public float hoverAnim;
-    public float expandAnim;
-    public float pressAnim;
-    public float rippleAnim;
     public float appearAnim = 1f;
     public boolean expanded;
     public final dev.aetherclient.client.gui.Spring pressSpring = new dev.aetherclient.client.gui.Spring(150f, 16f);
+    private long lastToggleAnimFrame = -1L;
 
     protected Module(String id, String name, String description, Category category, int defaultKey) {
         this.id = id;
@@ -99,6 +97,37 @@ public abstract class Module {
 
     public void toggle() {
         setEnabled(!enabled);
+    }
+
+    /**
+     * Advances {@link #toggleAnim} at most once per frame ID so ClickGUI and ArrayListHud
+     * never double-step the same module's transition when both render simultaneously.
+     */
+    public void stepToggleAnim(long frameId, float dt, float speed) {
+        if (frameId >= 0L && frameId == lastToggleAnimFrame) {
+            return;
+        }
+        lastToggleAnimFrame = frameId;
+        float target = enabled ? 1f : 0f;
+        toggleAnim += (target - toggleAnim) * Math.min(1f, Math.max(0.001f, dt) * speed);
+        if (Math.abs(target - toggleAnim) < 0.001f) {
+            toggleAnim = target;
+        }
+    }
+
+    public boolean hasModifiedSettings() {
+        for (Setting<?> s : settings) {
+            if (s.isModified()) return true;
+        }
+        return false;
+    }
+
+    public int getModifiedSettingsCount() {
+        int count = 0;
+        for (Setting<?> s : settings) {
+            if (s.isModified()) count++;
+        }
+        return count;
     }
 
     protected void onEnable() {}

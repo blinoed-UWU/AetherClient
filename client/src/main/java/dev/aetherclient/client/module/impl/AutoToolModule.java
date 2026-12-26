@@ -23,11 +23,33 @@ import net.minecraft.util.hit.HitResult;
  * accounting for Efficiency enchantments, durability protection, and clean slot restoration.
  */
 public final class AutoToolModule extends Module {
-    public final BooleanSetting switchBack = addSetting(new BooleanSetting("switch_back", "Возвращать слот обратно", true).withEn("Switch Back"));
-    public final BooleanSetting saveDurability = addSetting(new BooleanSetting("save_durability", "Беречь прочность (<=5)", true).withEn("Save Durability"));
-    public final BooleanSetting swordForCobweb = addSetting(new BooleanSetting("cobweb", "Меч для паутины", true).withEn("Sword for Cobweb"));
-    public final BooleanSetting shearsForLeaves = addSetting(new BooleanSetting("shears", "Ножницы для листвы", true).withEn("Shears for Leaves"));
-    public final BooleanSetting ignoreWeapons = addSetting(new BooleanSetting("weapons", "Не трогать при атаке мобов", true).withEn("Ignore on Attack"));
+    public final BooleanSetting switchBack = addSetting(
+            new BooleanSetting("switch_back", "Возвращать слот обратно", true)
+                    .<BooleanSetting>withEn("Switch Back")
+                    .<BooleanSetting>withGroup("Поведение", "Behavior")
+    );
+    public final BooleanSetting saveDurability = addSetting(
+            new BooleanSetting("save_durability", "Беречь прочность (<=5)", true)
+                    .<BooleanSetting>withEn("Save Durability")
+                    .<BooleanSetting>withGroup("Защита", "Safety")
+                    .<BooleanSetting>withDesc("Не выбирает инструмент, если у него осталось <= 5 прочности", "Skips tools with 5 or fewer durability uses left")
+    );
+    public final BooleanSetting swordForCobweb = addSetting(
+            new BooleanSetting("cobweb", "Меч для паутины", true)
+                    .<BooleanSetting>withEn("Sword for Cobweb")
+                    .<BooleanSetting>withGroup("Приоритеты", "Priorities")
+    );
+    public final BooleanSetting shearsForLeaves = addSetting(
+            new BooleanSetting("shears", "Ножницы для листвы", true)
+                    .<BooleanSetting>withEn("Shears for Leaves")
+                    .<BooleanSetting>withGroup("Приоритеты", "Priorities")
+    );
+    public final BooleanSetting ignoreWeapons = addSetting(
+            new BooleanSetting("weapons", "Не трогать оружие в бою", true)
+                    .<BooleanSetting>withEn("Keep Weapon Equipped")
+                    .<BooleanSetting>withGroup("Защита", "Safety")
+                    .<BooleanSetting>withDesc("Не меняет меч/топор/булаву при случайном клике по блоку (ждёт реального копания)", "Prevents accidental clicks while holding a sword, axe, or mace from swapping away")
+    );
 
     private int previousSlot = -1;
     private boolean isSwapped = false;
@@ -51,19 +73,27 @@ public final class AutoToolModule extends Module {
     }
 
     public void onTick() {
+        onTick(MinecraftClient.getInstance());
+    }
+
+    @Override
+    public void onTick(MinecraftClient mc) {
         if (!isEnabled()) return;
-        MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || mc.world == null || mc.interactionManager == null) {
             isSwapped = false;
             previousSlot = -1;
             return;
         }
 
-        boolean isMining = mc.options.attackKey.isPressed() && mc.crosshairTarget != null
+        boolean isMining = mc.options.attackKey.isPressed()
+                && mc.crosshairTarget != null
                 && mc.crosshairTarget.getType() == HitResult.Type.BLOCK;
-        if (ignoreWeapons.isEnabled() && mc.crosshairTarget != null
-                && mc.crosshairTarget.getType() == HitResult.Type.ENTITY) {
-            isMining = false;
+
+        if (isMining && ignoreWeapons.isEnabled() && !isSwapped) {
+            ItemStack held = mc.player.getMainHandStack();
+            if (isCombatWeapon(held) && !mc.interactionManager.isBreakingBlock()) {
+                isMining = false;
+            }
         }
 
         if (isMining) {
@@ -127,6 +157,13 @@ public final class AutoToolModule extends Module {
         }
     }
 
+    private static boolean isCombatWeapon(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        if (stack.isOf(Items.MACE) || stack.isOf(Items.TRIDENT)) return true;
+        String key = stack.getItem().getTranslationKey();
+        return key.contains("sword") || key.contains("_axe");
+    }
+
     private static int getEfficiencyLevel(ItemStack stack) {
         try {
             ItemEnchantmentsComponent ench = stack.get(DataComponentTypes.ENCHANTMENTS);
@@ -136,7 +173,8 @@ public final class AutoToolModule extends Module {
                     return ench.getLevel(entry);
                 }
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        }
         return 0;
     }
 }

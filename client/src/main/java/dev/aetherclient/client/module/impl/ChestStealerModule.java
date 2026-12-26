@@ -1,11 +1,12 @@
 package dev.aetherclient.client.module.impl;
 
 import dev.aetherclient.client.audio.SoundEngine;
-import dev.aetherclient.client.notify.ToastManager;
+import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.Category;
 import dev.aetherclient.client.module.Module;
 import dev.aetherclient.client.module.setting.BooleanSetting;
 import dev.aetherclient.client.module.setting.NumberSetting;
+import dev.aetherclient.client.notify.ToastManager;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.ingame.GenericContainerScreen;
 import net.minecraft.client.gui.screen.ingame.ShulkerBoxScreen;
@@ -15,6 +16,7 @@ import net.minecraft.inventory.Inventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.screen.GenericContainerScreenHandler;
+import net.minecraft.screen.ScreenHandler;
 import net.minecraft.screen.ShulkerBoxScreenHandler;
 import net.minecraft.screen.slot.Slot;
 import net.minecraft.screen.slot.SlotActionType;
@@ -27,13 +29,41 @@ import java.util.Random;
  * with safe humanized delays, auto-close conditions, and trash filtering.
  */
 public final class ChestStealerModule extends Module {
-    public final NumberSetting delayMs = addSetting(new NumberSetting("delay", "Базовая задержка (мс)", 35.0, 5.0, 200.0, 5.0).withEn("Loot Delay"));
-    public final NumberSetting randomDelay = addSetting(new NumberSetting("random_delay", "Рандомизация (мс)", 15.0, 0.0, 60.0, 5.0).withEn("Random Jitter"));
-    public final BooleanSetting autoClose = addSetting(new BooleanSetting("auto_close", "Авто-закрытие сундука", true).withEn("Auto Close"));
-    public final BooleanSetting closeOnFull = addSetting(new BooleanSetting("close_on_full", "Закрывать при полном инвентаре", true).withEn("Close on Full"));
-    public final BooleanSetting onlyValuables = addSetting(new BooleanSetting("only_valuables", "Только ценные предметы", false).withEn("Only Valuables"));
-    public final BooleanSetting ignoreTrash = addSetting(new BooleanSetting("ignore_trash", "Пропускать мусорные блоки", true).withEn("Ignore Trash"));
-    public final BooleanSetting silent = addSetting(new BooleanSetting("silent", "Без звуков кликов", false).withEn("Silent"));
+    public final NumberSetting delayMs = addSetting(
+            new NumberSetting("delay", "Базовая задержка (мс)", 35.0, 5.0, 200.0, 5.0)
+                    .<NumberSetting>withEn("Loot Delay")
+                    .<NumberSetting>withGroup("Скорость", "Timing")
+    );
+    public final NumberSetting randomDelay = addSetting(
+            new NumberSetting("random_delay", "Рандомизация (мс)", 15.0, 0.0, 60.0, 5.0)
+                    .<NumberSetting>withEn("Random Jitter")
+                    .<NumberSetting>withGroup("Скорость", "Timing")
+    );
+    public final BooleanSetting autoClose = addSetting(
+            new BooleanSetting("auto_close", "Авто-закрытие сундука", true)
+                    .<BooleanSetting>withEn("Auto Close")
+                    .<BooleanSetting>withGroup("Поведение", "Behavior")
+    );
+    public final BooleanSetting closeOnFull = addSetting(
+            new BooleanSetting("close_on_full", "Закрывать при полном инвентаре", true)
+                    .<BooleanSetting>withEn("Close on Full")
+                    .<BooleanSetting>withGroup("Поведение", "Behavior")
+    );
+    public final BooleanSetting onlyValuables = addSetting(
+            new BooleanSetting("only_valuables", "Только ценные предметы", false)
+                    .<BooleanSetting>withEn("Only Valuables")
+                    .<BooleanSetting>withGroup("Фильтры", "Filters")
+    );
+    public final BooleanSetting ignoreTrash = addSetting(
+            new BooleanSetting("ignore_trash", "Пропускать мусорные блоки", true)
+                    .<BooleanSetting>withEn("Ignore Trash")
+                    .<BooleanSetting>withGroup("Фильтры", "Filters")
+    );
+    public final BooleanSetting silent = addSetting(
+            new BooleanSetting("silent", "Без звуков кликов", false)
+                    .<BooleanSetting>withEn("Silent")
+                    .<BooleanSetting>withGroup("Поведение", "Behavior")
+    );
 
     private final Random random = new Random();
     private long lastLootTime = 0L;
@@ -46,8 +76,12 @@ public final class ChestStealerModule extends Module {
     }
 
     public void onTick() {
+        onTick(MinecraftClient.getInstance());
+    }
+
+    @Override
+    public void onTick(MinecraftClient mc) {
         if (!isEnabled()) return;
-        MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || mc.interactionManager == null) return;
 
         if (mc.currentScreen instanceof GenericContainerScreen gcs) {
@@ -60,17 +94,20 @@ public final class ChestStealerModule extends Module {
         }
     }
 
-    private void lootInventory(MinecraftClient mc, int syncId, int containerSlotCount, net.minecraft.screen.ScreenHandler handler) {
+    private void lootInventory(MinecraftClient mc, int syncId, int containerSlotCount, ScreenHandler handler) {
         long now = System.currentTimeMillis();
         if (now - lastLootTime < currentRequiredDelay) {
             return;
         }
 
-        // Check if player inventory is completely full
         if (closeOnFull.isEnabled() && isPlayerInventoryFull(mc.player.getInventory())) {
             mc.player.closeHandledScreen();
             if (!silent.isEnabled()) SoundEngine.get().playClick(mc, true, 1.2f);
-            ToastManager.get().push("Стиллер", "Инвентарь полон", 0xFFF59E0B);
+            ToastManager.get().push(
+                    I18n.tr("Стиллер", "Chest Stealer"),
+                    I18n.tr("Инвентарь полон", "Inventory full"),
+                    0xFFF59E0B
+            );
             return;
         }
 
@@ -98,11 +135,14 @@ public final class ChestStealerModule extends Module {
             }
         }
 
-        // If no more qualifying items left in container, auto-close
         if (!foundAny && autoClose.isEnabled()) {
             mc.player.closeHandledScreen();
             if (!silent.isEnabled()) SoundEngine.get().playClick(mc, true, 1.3f);
-            ToastManager.get().push("Стиллер", "Контейнер очищен", 0xFF10B981);
+            ToastManager.get().push(
+                    I18n.tr("Стиллер", "Chest Stealer"),
+                    I18n.tr("Контейнер очищен", "Container looted"),
+                    0xFF10B981
+            );
         }
     }
 
@@ -136,7 +176,6 @@ public final class ChestStealerModule extends Module {
                 || key.contains("mace")) {
             return true;
         }
-        // Custom RPG named items (Talismans/Spheres on ReallyWorld/FunTime)
         var lore = stack.get(DataComponentTypes.LORE);
         var name = stack.get(DataComponentTypes.CUSTOM_NAME);
         return lore != null || name != null;

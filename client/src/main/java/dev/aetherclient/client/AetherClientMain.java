@@ -11,6 +11,7 @@ import dev.aetherclient.client.hud.HudElement;
 import dev.aetherclient.client.hud.impl.ArmorHud;
 import dev.aetherclient.client.hud.impl.ArmorHudPro;
 import dev.aetherclient.client.hud.impl.ArrayListHud;
+import dev.aetherclient.client.hud.impl.ClockMemoryHud;
 import dev.aetherclient.client.hud.impl.ComboCounterHud;
 import dev.aetherclient.client.hud.impl.CompassHud;
 import dev.aetherclient.client.hud.impl.CooldownsHud;
@@ -19,19 +20,23 @@ import dev.aetherclient.client.hud.impl.DynamicIslandHud;
 import dev.aetherclient.client.hud.impl.FpsPingGraphHud;
 import dev.aetherclient.client.hud.impl.HotkeysHud;
 import dev.aetherclient.client.hud.impl.InventoryHud;
+import dev.aetherclient.client.hud.impl.ItemCounterHud;
 import dev.aetherclient.client.hud.impl.KeystrokesHud;
+import dev.aetherclient.client.hud.impl.MediaPlayerHud;
 import dev.aetherclient.client.hud.impl.PotionsHud;
 import dev.aetherclient.client.hud.impl.RadarHud;
 import dev.aetherclient.client.hud.impl.SessionStatsHud;
 import dev.aetherclient.client.hud.impl.SpeedometerHud;
 import dev.aetherclient.client.hud.impl.StatsHud;
+import dev.aetherclient.client.hud.impl.StopwatchHud;
 import dev.aetherclient.client.hud.impl.TargetHudElement;
 import dev.aetherclient.client.hud.impl.WatermarkHud;
 import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.Module;
 import dev.aetherclient.client.module.ModuleManager;
+import dev.aetherclient.client.module.impl.FreeLookModule;
+import dev.aetherclient.client.module.impl.ItemPhysicsModule;
 import dev.aetherclient.client.module.impl.ShulkerPreviewModule;
-import dev.aetherclient.client.module.impl.WaypointsModule;
 import dev.aetherclient.client.notify.ToastManager;
 import dev.aetherclient.client.render.GlStateGuard;
 import dev.aetherclient.client.render.HitColorApplier;
@@ -48,6 +53,7 @@ import net.minecraft.client.input.CharInput;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.input.MouseInput;
 import net.minecraft.client.render.Camera;
+import net.minecraft.client.render.entity.state.ItemEntityRenderState;
 import net.minecraft.client.util.Window;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.player.PlayerEntity;
@@ -56,7 +62,6 @@ import net.minecraft.item.Items;
 import net.minecraft.screen.slot.Slot;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
-import net.minecraft.util.Arm;
 import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.RotationAxis;
@@ -66,8 +71,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 
 /**
  * Runtime entry point called by AetherAgentMain inside Minecraft's KnotClassLoader hierarchy
@@ -76,6 +79,7 @@ import java.util.Set;
 public final class AetherClientMain {
     public static final long CLIENT_START_TIME = System.currentTimeMillis();
     private static volatile AetherClientMain instance;
+    private static volatile long currentFrameId = 0L;
 
     private final ConfigManager configManager;
     private final ModuleManager moduleManager;
@@ -84,10 +88,16 @@ public final class AetherClientMain {
     private final GlStateGuard glGuard;
     private final SoundEngine soundEngine;
     private final VisualRenderer visualRenderer;
+    private final HandViewmodelController handViewmodelController;
+    private final DotCommandHandler dotCommandHandler;
 
     private final KeystrokesHud keystrokesHud;
     private final TargetHudElement targetHud;
     private final ComboCounterHud comboCounterHud;
+    private final DynamicIslandHud dynamicIslandHud;
+    private final SessionStatsHud sessionStatsHud;
+    private final MediaPlayerHud mediaPlayerHud;
+    private final StopwatchHud stopwatchHud;
     private final List<HudElement> hudElements;
     private final ClickGuiController clickGuiController;
 
@@ -115,8 +125,10 @@ public final class AetherClientMain {
         this.glGuard = new GlStateGuard();
         this.soundEngine = new SoundEngine();
         this.visualRenderer = new VisualRenderer();
+        this.handViewmodelController = new HandViewmodelController(moduleManager);
 
         WatermarkHud watermark = new WatermarkHud(moduleManager.hud);
+        watermark.setNameProtect(moduleManager.nameProtect);
         CoordsHud coords = new CoordsHud(moduleManager.hud);
         this.keystrokesHud = new KeystrokesHud(moduleManager.hud);
         ArmorHud armor = new ArmorHud(moduleManager.hud);
@@ -125,6 +137,7 @@ public final class AetherClientMain {
         this.targetHud.setWorldToScreen(this.visualRenderer.getWorldToScreen());
         PotionsHud potions = new PotionsHud(moduleManager.hud);
         RadarHud radar = new RadarHud(moduleManager.hud);
+        radar.setModuleManager(moduleManager);
         StatsHud stats = new StatsHud(moduleManager.hud, moduleManager.nameProtect);
         CompassHud compass = new CompassHud(moduleManager.hud);
         SpeedometerHud speedometer = new SpeedometerHud(moduleManager.hud);
@@ -133,14 +146,27 @@ public final class AetherClientMain {
         ArmorHudPro armorPro = new ArmorHudPro(moduleManager.hud);
         CooldownsHud cooldowns = new CooldownsHud(moduleManager.hud);
         HotkeysHud hotkeys = new HotkeysHud(moduleManager, moduleManager.hud);
-        DynamicIslandHud dynamicIsland = new DynamicIslandHud(moduleManager.hud);
-        SessionStatsHud sessionStats = new SessionStatsHud(moduleManager.hud);
+        this.dynamicIslandHud = new DynamicIslandHud(moduleManager.hud);
+        this.sessionStatsHud = new SessionStatsHud(moduleManager.hud);
         this.comboCounterHud = new ComboCounterHud(moduleManager.hud);
+        this.mediaPlayerHud = new MediaPlayerHud(moduleManager.hud);
+        ItemCounterHud itemCounter = new ItemCounterHud(moduleManager.hud);
+        ClockMemoryHud clockMemory = new ClockMemoryHud(moduleManager.hud);
+        this.stopwatchHud = new StopwatchHud(moduleManager.hud);
+
+        this.dynamicIslandHud.setModuleManager(moduleManager);
+        this.dynamicIslandHud.setMediaPlayer(this.mediaPlayerHud);
+        this.dynamicIslandHud.setComboCounter(this.comboCounterHud);
+        this.dynamicIslandHud.setTargetHud(this.targetHud);
 
         this.hudElements = List.of(
                 watermark, coords, keystrokesHud, armor, arrayList, targetHud,
                 potions, radar, stats, compass, speedometer, fpsPing, inventory, armorPro,
-                cooldowns, hotkeys, dynamicIsland, sessionStats, comboCounterHud
+                cooldowns, hotkeys, dynamicIslandHud, sessionStatsHud, comboCounterHud,
+                mediaPlayerHud, itemCounter, clockMemory, stopwatchHud
+        );
+        this.dotCommandHandler = new DotCommandHandler(
+                moduleManager, configManager, hudElements, () -> unloadRequested = true
         );
 
         configManager.loadClientConfig(moduleManager, hudElements);
@@ -149,7 +175,7 @@ public final class AetherClientMain {
             moduleManager.clickGui.language.setValue(configManager.getSyncedLanguage());
         }
         I18n.setLang(moduleManager.clickGui.language.getValue());
-        this.palette = new AetherPalette(resolveActiveSeed(), resolveActiveDarkMode());
+        this.palette = new AetherPalette(resolveActiveSeed(), resolveActiveDarkMode(), resolveActiveGlassMaterial());
         new FriendsManager(configManager.getRootDir());
         this.clickGuiController = new ClickGuiController(
                 moduleManager, configManager, hudElements, soundEngine, () -> unloadRequested = true
@@ -225,13 +251,17 @@ public final class AetherClientMain {
     private int resolveActiveSeed() {
         return moduleManager.clickGui.syncTheme.isEnabled()
                 ? configManager.getSyncedSeedArgb()
-                : moduleManager.clickGui.accentColor.getValue();
+                : moduleManager.clickGui.resolveThemeSeedArgb();
     }
 
     private boolean resolveActiveDarkMode() {
         return moduleManager.clickGui.syncTheme.isEnabled()
                 ? configManager.isSyncedDarkMode()
                 : moduleManager.clickGui.darkMode.isEnabled();
+    }
+
+    private AetherPalette.GlassMaterial resolveActiveGlassMaterial() {
+        return AetherPalette.GlassMaterial.fromNameOrId(moduleManager.clickGui.glassMaterial.getValue());
     }
 
     private float resolveUiScale(Window win) {
@@ -270,14 +300,21 @@ public final class AetherClientMain {
 
     private void syncBridgeFlags() {
         boolean nr = moduleManager.noRender.isEnabled();
+        boolean ab = moduleManager.antiBlind.isEnabled();
         AetherBridge.setHideScoreboard(moduleManager.scoreboard.isEnabled());
         AetherBridge.setHideTabList(moduleManager.tabList.isEnabled());
         AetherBridge.setHideCrosshair(moduleManager.crosshair.isEnabled());
         AetherBridge.setHideUnderwaterOverlay(nr && moduleManager.noRender.hideUnderwater.isEnabled());
         AetherBridge.setHidePortalOverlay(nr && moduleManager.noRender.hidePortal.isEnabled());
-        AetherBridge.setHideNauseaOverlay(nr && moduleManager.noRender.hideNausea.isEnabled());
+        AetherBridge.setHideNauseaOverlay(
+                (nr && moduleManager.noRender.hideNausea.isEnabled())
+                        || (ab && moduleManager.antiBlind.removeNausea.isEnabled())
+        );
         AetherBridge.setHidePumpkinOverlay(nr && moduleManager.noRender.hidePumpkin.isEnabled());
-        AetherBridge.setHideBossBar(nr && moduleManager.noRender.hideBossBar.isEnabled());
+        AetherBridge.setHideBossBar(
+                (nr && moduleManager.noRender.hideBossBar.isEnabled())
+                        || moduleManager.customBossbar.isEnabled()
+        );
         AetherBridge.setHideVanillaPotions(moduleManager.hud.isEnabled() && moduleManager.hud.potions.isEnabled());
         AetherBridge.setHideVanillaHotbar(moduleManager.customHotbar.isEnabled());
         AetherBridge.setHideVanillaNametags(moduleManager.esp.isEnabled() && moduleManager.esp.nametags.isEnabled());
@@ -296,8 +333,9 @@ public final class AetherClientMain {
                 module.onTick(mc);
             }
         }
-        moduleManager.autoTool.onTick();
-        moduleManager.chestStealer.onTick();
+        for (HudElement el : hudElements) {
+            el.onTick(mc);
+        }
     }
 
     private void onHudRender(Object drawContext, Object tickCounter) {
@@ -320,12 +358,17 @@ public final class AetherClientMain {
         if (fbW <= 0 || fbH <= 0) return;
 
         long nowNs = System.nanoTime();
+        currentFrameId++;
         float dt = lastFrameNs == 0L ? (1f / 60f) : Math.max(0.001f, Math.min(0.1f, (nowNs - lastFrameNs) / 1_000_000_000f));
         lastFrameNs = nowNs;
 
-        // Per-frame smooth camera/zoom/freelook updates even if overlay is suppressed
+        // Per-frame smooth camera/zoom/freelook/item-physics updates even if overlay is suppressed
         moduleManager.zoom.updateFrame(dt);
         moduleManager.freeLook.updateFrame(dt);
+        moduleManager.cameraTweaks.updateFrame(mc, dt);
+        if (moduleManager.itemPhysics.isEnabled()) {
+            AetherBridge.setItemSpinAngle(moduleManager.itemPhysics.computeSpinDegrees(nowNs / 1_000_000_000.0));
+        }
         syncBridgeFlags();
 
         if (moduleManager.customSky.isEnabled()) {
@@ -359,8 +402,9 @@ public final class AetherClientMain {
         I18n.setLang(moduleManager.clickGui.language.getValue());
         int targetSeed = resolveActiveSeed();
         boolean targetDark = resolveActiveDarkMode();
-        if (targetSeed != palette.seedArgb || targetDark != palette.darkMode) {
-            palette.update(targetSeed, targetDark);
+        AetherPalette.GlassMaterial targetMat = resolveActiveGlassMaterial();
+        if (targetSeed != palette.seedArgb || targetDark != palette.darkMode || targetMat != palette.getGlassMaterial()) {
+            palette.update(targetSeed, targetDark, targetMat);
         }
 
         boolean inWorld = mc.world != null && mc.player != null;
@@ -389,6 +433,7 @@ public final class AetherClientMain {
                     || (showHud && moduleManager.hud.blurHud.isEnabled())
                     || (inWorld && canDrawOverlay && moduleManager.motionBlur.isEnabled())
                     || (inWorld && canDrawOverlay && moduleManager.scoreboard.isEnabled() && moduleManager.scoreboard.blur.isEnabled())
+                    || (inWorld && canDrawOverlay && moduleManager.customBossbar.isEnabled() && moduleManager.customBossbar.blur.isEnabled())
                     || (inWorld && canDrawOverlay && moduleManager.tabList.isEnabled() && moduleManager.tabList.blur.isEnabled()
                     && mc.options != null && mc.options.playerListKey != null && mc.options.playerListKey.isPressed());
 
@@ -436,7 +481,8 @@ public final class AetherClientMain {
                     long vgh = nanoVg.handle();
                     for (HudElement el : hudElements) {
                         boolean active = el.isActive();
-                        boolean shouldShow = editMode || (active && el.hasRenderableContent(mc));
+                        // Never render disabled widgets as un-draggable ghosts in chat or HUD edit mode
+                        boolean shouldShow = active && (editMode || el.hasRenderableContent(mc));
                         float anim = el.updateEnterAnim(dt, shouldShow);
                         if (anim <= 0.002f) continue;
 
@@ -452,18 +498,19 @@ public final class AetherClientMain {
 
                         NanoVG.nvgSave(vgh);
                         NanoVG.nvgGlobalAlpha(vgh, popAlpha);
-                        // Fixed HUD scale pivot: pop-scale around scaled center, element-scale around (ex, ey)
-                        float cx = ex + el.getScaledWidth() * 0.5f;
-                        float cy = ey + el.getScaledHeight() * 0.5f;
-                        if (Math.abs(popScale - 1f) > 0.0005f || popSlide > 0.05f) {
-                            NanoVG.nvgTranslate(vgh, cx, cy + popSlide);
-                            NanoVG.nvgScale(vgh, popScale, popScale);
-                            NanoVG.nvgTranslate(vgh, -cx, -cy);
-                        }
-                        if (Math.abs(es - 1f) > 0.005f) {
-                            NanoVG.nvgTranslate(vgh, ex, ey);
-                            NanoVG.nvgScale(vgh, es, es);
-                            NanoVG.nvgTranslate(vgh, -ex, -ey);
+                        if (!el.usesCustomWorldAnchor(mc, editMode)) {
+                            float cx = ex + el.getScaledWidth() * 0.5f;
+                            float cy = ey + el.getScaledHeight() * 0.5f;
+                            if (Math.abs(popScale - 1f) > 0.0005f || popSlide > 0.05f) {
+                                NanoVG.nvgTranslate(vgh, cx, cy + popSlide);
+                                NanoVG.nvgScale(vgh, popScale, popScale);
+                                NanoVG.nvgTranslate(vgh, -cx, -cy);
+                            }
+                            if (Math.abs(es - 1f) > 0.005f) {
+                                NanoVG.nvgTranslate(vgh, ex, ey);
+                                NanoVG.nvgScale(vgh, es, es);
+                                NanoVG.nvgTranslate(vgh, -ex, -ey);
+                            }
                         }
                         el.render(mc, nanoVg, palette, ex, ey, hudScreenW, hudScreenH, editMode, dt);
                         NanoVG.nvgRestore(vgh);
@@ -506,10 +553,15 @@ public final class AetherClientMain {
 
     private float onModifyFovMultiplier(float originalMultiplier) {
         if (unloadRequested || unloaded) return originalMultiplier;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        float result = originalMultiplier;
         if (moduleManager.dynamicFov.isEnabled()) {
-            return moduleManager.dynamicFov.computeMultiplier(MinecraftClient.getInstance(), originalMultiplier);
+            result = moduleManager.dynamicFov.computeMultiplier(mc, result);
         }
-        return originalMultiplier;
+        if (moduleManager.antiBlind.isEnabled()) {
+            result = moduleManager.antiBlind.adjustSlownessFov(mc, result);
+        }
+        return result;
     }
 
     private boolean onEntityLookDelta(Object entityObj, double cursorDeltaX, double cursorDeltaY) {
@@ -546,10 +598,25 @@ public final class AetherClientMain {
     ) {
         if (unloadRequested || unloaded || !(cameraObj instanceof Camera camera)) return;
         moduleManager.freeLook.applyToCamera(camera, thirdPerson);
+        moduleManager.cameraTweaks.applyToCamera(camera, thirdPerson);
+        if (moduleManager.killEffect.isEnabled() && moduleManager.killEffect.screenShake.isEnabled()) {
+            FreeLookModule.applyCameraShake(
+                    camera,
+                    visualRenderer.getCameraShakeYaw(),
+                    visualRenderer.getCameraShakePitch()
+            );
+        }
     }
 
     private boolean onHurtCam(Object matrixStackObj, float tickDelta) {
         if (unloadRequested || unloaded) return false;
+
+        // Subtle cinematic strafe roll-banking (applies before hurt tilt)
+        float strafeRoll = moduleManager.cameraTweaks.getStrafeRollDegrees();
+        if (Math.abs(strafeRoll) > 0.005f && matrixStackObj instanceof MatrixStack matrices) {
+            matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(strafeRoll));
+        }
+
         if (moduleManager.noRender.isEnabled()) {
             if (moduleManager.noRender.hideHurtCam.isEnabled()) {
                 return true;
@@ -574,6 +641,8 @@ public final class AetherClientMain {
     private boolean onShowFloatingItem(Object itemStackObj) {
         if (unloadRequested || unloaded) return false;
         if (itemStackObj instanceof ItemStack stack && stack.isOf(Items.TOTEM_OF_UNDYING)) {
+            sessionStatsHud.onTotemPop();
+            dynamicIslandHud.onTotemPop();
             if (moduleManager.totemEffects.isEnabled()) {
                 moduleManager.totemEffects.onLocalTotemPop(MinecraftClient.getInstance());
             }
@@ -629,6 +698,9 @@ public final class AetherClientMain {
 
     private float onModifyWeatherGradient(boolean thunder, float originalGradient) {
         if (unloadRequested || unloaded) return originalGradient;
+        if (moduleManager.noRender.isEnabled() && moduleManager.noRender.hideRain.isEnabled() && !moduleManager.weather.isEnabled()) {
+            return 0f;
+        }
         if (moduleManager.weather.isEnabled()) {
             return moduleManager.weather.modifyGradient(thunder, originalGradient);
         }
@@ -637,27 +709,54 @@ public final class AetherClientMain {
 
     private int onModifySwingDuration(Object livingEntityObj, int originalDuration) {
         if (unloadRequested || unloaded) return originalDuration;
-        MinecraftClient mc = MinecraftClient.getInstance();
-        if (moduleManager.swingAnimation.isEnabled() && mc != null && livingEntityObj == mc.player) {
-            float spd = Math.max(0.25f, moduleManager.swingAnimation.swingSpeed.asFloat());
-            return Math.max(2, Math.min(24, Math.round(originalDuration / spd)));
-        }
-        return originalDuration;
+        return handViewmodelController.onModifySwingDuration(livingEntityObj, originalDuration);
     }
 
     private boolean onItemEntityRenderEnter(Object stateObj, Object matrixStackObj) {
         if (unloadRequested || unloaded) return false;
-        if (moduleManager.itemPhysics.isEnabled() && matrixStackObj instanceof MatrixStack matrices) {
-            matrices.push();
+        ItemPhysicsModule ip = moduleManager.itemPhysics;
+        if (!ip.isEnabled() || !(matrixStackObj instanceof MatrixStack matrices)) {
+            return false;
+        }
+
+        matrices.push();
+        float timeSec = (float) (System.nanoTime() / 1_000_000_000.0);
+        float phase = (stateObj instanceof ItemEntityRenderState state) ? state.uniqueOffset : 0f;
+
+        if (ip.bobbing.isEnabled()) {
+            float bob = MathHelper.sin(timeSec * 2.6f + phase) * ip.bobHeight.asFloat();
+            matrices.translate(0.0f, bob, 0.0f);
+        }
+
+        float sc = ip.scale.asFloat();
+        if (Math.abs(sc - 1.0f) > 0.005f && sc > 0.05f) {
+            matrices.scale(sc, sc, sc);
+        }
+
+        boolean flat = ip.layFlat.isEnabled();
+        if (flat) {
             matrices.translate(0.0f, -0.06f, 0.0f);
             matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(90.0f));
-            float spinSpd = moduleManager.itemPhysics.spinSpeed.asFloat();
-            if (spinSpd > 0.01f) {
-                matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(AetherBridge.getItemSpinAngle() * spinSpd));
-            }
-            return true;
         }
-        return false;
+
+        // Single clean spinSpeed scaling in degrees (no radian/degree mismatch, no double multiply)
+        float spinDeg = (AetherBridge.getItemSpinAngle() + phase * 57.29578f) % 360.0f;
+        switch (ip.axis.getValue()) {
+            case "Кувырок X" -> matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(spinDeg));
+            case "Все 3D оси" -> {
+                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(spinDeg));
+                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(spinDeg * 0.7f));
+                matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(spinDeg * 0.45f));
+            }
+            default -> {
+                if (flat) {
+                    matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(spinDeg));
+                } else {
+                    matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(spinDeg));
+                }
+            }
+        }
+        return true;
     }
 
     private void onItemEntityRenderExit(Object matrixStackObj) {
@@ -672,7 +771,7 @@ public final class AetherClientMain {
         if (!text.startsWith(".")) return false;
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null) return false;
-        return executeDotCommand(mc, text);
+        return dotCommandHandler.execute(mc, text);
     }
 
     private void onReceiveChatMessage(Object textObj) {
@@ -684,6 +783,9 @@ public final class AetherClientMain {
         }
         if (moduleManager.chatEnhancements.isEnabled()) {
             moduleManager.chatEnhancements.onIncomingChat(mc, raw, moduleManager.nameProtect);
+        }
+        if (moduleManager.autoText.isEnabled()) {
+            moduleManager.autoText.onIncomingChat(mc, raw);
         }
     }
 
@@ -713,11 +815,21 @@ public final class AetherClientMain {
             return true;
         }
 
+        if (mc.options != null && mc.options.sneakKey != null && mc.options.sneakKey.matchesKey(ki)) {
+            moduleManager.toggleSneak.onSneakKeyEvent(mc, action);
+        }
+
         if (mc.currentScreen == null) {
+            if (stopwatchHud.onKey(key, action, ki.modifiers())) {
+                return true;
+            }
             if (moduleManager.invArranger.onKey(key, action)) {
                 return true;
             }
             if (moduleManager.maceHelper.onKey(key, action)) {
+                return true;
+            }
+            if (moduleManager.autoText.onKey(mc, key, action)) {
                 return true;
             }
         }
@@ -759,11 +871,13 @@ public final class AetherClientMain {
                 configManager.saveClientConfig(moduleManager, hudElements);
             }
         }
-        if (moduleManager.clickPearl.key.getValue() == code) {
+        Integer pearlKey = moduleManager.clickPearl.key.getValue();
+        if (pearlKey != null && pearlKey != GLFW.GLFW_KEY_UNKNOWN && pearlKey == code) {
             moduleManager.clickPearl.triggerThrow(mc);
             return true;
         }
-        if (moduleManager.fastSwap.key.getValue() == code) {
+        Integer swapKey = moduleManager.fastSwap.key.getValue();
+        if (swapKey != null && swapKey != GLFW.GLFW_KEY_UNKNOWN && swapKey == code) {
             moduleManager.fastSwap.triggerSwap(mc);
             return true;
         }
@@ -807,12 +921,15 @@ public final class AetherClientMain {
 
         if (action == GLFW.GLFW_PRESS && mc.currentScreen == null && !clickGuiController.isOpen()) {
             keystrokesHud.recordMouseClick(button);
+            stopwatchHud.onKey(mouseKeycode, action, 0);
             handleModuleBindPress(mc, mouseKeycode);
 
             if (button == 0 && mc.crosshairTarget instanceof EntityHitResult ehr) {
                 targetHud.onAttackEntity(ehr.getEntity());
                 comboCounterHud.onAttackEntity(ehr.getEntity(), mc.player);
+                sessionStatsHud.onAttackEntity(ehr.getEntity());
                 visualRenderer.onAttackEntity(ehr.getEntity());
+                HitColorApplier.notifyAttack(ehr.getEntity());
                 if (moduleManager.hitSound.isEnabled()) {
                     boolean isCrit = mc.player != null && mc.player.fallDistance > 0f && !mc.player.isOnGround();
                     soundEngine.playHitSound(
@@ -827,20 +944,26 @@ public final class AetherClientMain {
                 }
             }
             if (button == 2) {
+                FriendsManager fm = FriendsManager.get();
                 if (moduleManager.clickGui.middleClickFriend.isEnabled()
+                        && fm != null
                         && mc.crosshairTarget instanceof EntityHitResult ehr
                         && ehr.getEntity() instanceof PlayerEntity pe) {
                     String name = pe.getName().getString();
-                    boolean isFriend = FriendsManager.get().isFriend(name);
+                    boolean isFriend = fm.isFriend(name);
                     if (isFriend) {
-                        FriendsManager.get().removeFriend(name);
+                        fm.removeFriend(name);
                         ToastManager.get().push(I18n.tr("Друзья", "Friends"),
                                 name + I18n.tr(" удалён из друзей", " removed from friends"), 0xFFF43F5E);
                     } else {
-                        FriendsManager.get().addFriend(name);
+                        fm.addFriend(name);
                         ToastManager.get().push(I18n.tr("Друзья", "Friends"),
                                 name + I18n.tr(" добавлен в друзья", " added to friends"), 0xFF10B981);
                     }
+                    soundEngine.playClick(mc, moduleManager.clickGui.uiSounds.isEnabled(),
+                            moduleManager.clickGui.soundVolume.asFloat());
+                } else if (moduleManager.zoom.isEnabled() && moduleManager.zoom.smoothScrollZoom.isEnabled()) {
+                    moduleManager.zoom.resetScrollZoom();
                     soundEngine.playClick(mc, moduleManager.clickGui.uiSounds.isEnabled(),
                             moduleManager.clickGui.soundVolume.asFloat());
                 } else if (moduleManager.clickPearl.middleClick.isEnabled()) {
@@ -853,7 +976,11 @@ public final class AetherClientMain {
             if (moduleManager.itemScroller.isEnabled()) {
                 Slot slot = ShulkerPreviewModule.resolveFocusedSlot(handled);
                 if (slot != null && slot.hasStack()) {
-                    if (moduleManager.itemScroller.onSlotClick(handled, slot, slot.id, button, SlotActionType.QUICK_MOVE)) {
+                    long winHandle = mc.getWindow().getHandle();
+                    boolean shiftDown = GLFW.glfwGetKey(winHandle, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS
+                            || GLFW.glfwGetKey(winHandle, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+                    SlotActionType actionType = shiftDown ? SlotActionType.QUICK_MOVE : SlotActionType.PICKUP;
+                    if (moduleManager.itemScroller.onSlotClick(handled, slot, slot.id, button, actionType)) {
                         return true;
                     }
                 }
@@ -924,10 +1051,18 @@ public final class AetherClientMain {
                 || moduleManager.totemEffects.isEnabled()
                 || moduleManager.waypoints.isEnabled()
                 || moduleManager.customHotbar.isEnabled()
+                || moduleManager.customBossbar.isEnabled()
+                || moduleManager.customSky.isEnabled()
+                || moduleManager.chunkBorders.isEnabled()
+                || (moduleManager.itemPhysics.isEnabled() && moduleManager.itemPhysics.glowRare.isEnabled())
+                || moduleManager.durabilityAlert.hasActiveBanner()
+                || moduleManager.durabilityAlert.hasActiveVignette()
+                || (moduleManager.fpsReducer.isEcoActive() && moduleManager.fpsReducer.showEcoBadge.isEnabled())
                 || moduleManager.hpFocus.isEnabled()
                 || moduleManager.tntTimer.isEnabled()
                 || moduleManager.saturationOverlay.isEnabled()
-                || (moduleManager.zoom.isEnabled() && moduleManager.zoom.vignette.isEnabled())
+                || ((moduleManager.zoom.isEnabled() || moduleManager.zoom.getZoomBlend() > 0.005f)
+                && moduleManager.zoom.vignette.isEnabled())
                 || (moduleManager.autoSprint.isEnabled() && moduleManager.autoSprint.sprintParticles.isEnabled())
                 || ToastManager.get().hasActive();
     }
@@ -942,174 +1077,6 @@ public final class AetherClientMain {
         syncCursorProjection(mc.getWindow());
         if (moduleManager.freecam.isFreecamActive() && mc.player != null) {
             moduleManager.freecam.syncCameraRotation(mc.player.getYaw(), mc.player.getPitch());
-        }
-    }
-
-    private boolean executeDotCommand(MinecraftClient mc, String text) {
-        String[] parts = text.split("\\s+");
-        String cmd = parts[0].toLowerCase(Locale.ROOT);
-        switch (cmd) {
-            case ".help" -> {
-                sendLocalMsg(mc, "§bAether §7Команды: §f.friend §7| §f.wp §7| §f.toggle <mod> §7| §f.bind <mod> <key|none> §7| §f.config <save|load|list> §7| §f.panic");
-                return true;
-            }
-            case ".panic" -> {
-                unloadRequested = true;
-                return true;
-            }
-            case ".friend", ".f" -> {
-                handleFriendCommand(mc, parts);
-                return true;
-            }
-            case ".wp", ".waypoint" -> {
-                handleWaypointCommand(mc, parts);
-                return true;
-            }
-            case ".toggle", ".t" -> {
-                if (parts.length < 2) {
-                    sendLocalMsg(mc, "§7Использование: §f.toggle <id или имя>");
-                    return true;
-                }
-                Module m = findModuleByQuery(parts[1]);
-                if (m == null) {
-                    sendLocalMsg(mc, "§cМодуль не найден: §f" + parts[1]);
-                } else {
-                    m.toggle();
-                    configManager.saveClientConfig(moduleManager, hudElements);
-                    sendLocalMsg(mc, "§f" + m.getName() + " §7-> " + (m.isEnabled() ? "§aON" : "§cOFF"));
-                }
-                return true;
-            }
-            case ".bind" -> {
-                if (parts.length < 3) {
-                    sendLocalMsg(mc, "§7Использование: §f.bind <модуль> <клавиша|none>");
-                    return true;
-                }
-                Module m = findModuleByQuery(parts[1]);
-                if (m == null) {
-                    sendLocalMsg(mc, "§cМодуль не найден: §f" + parts[1]);
-                } else {
-                    int code = parseKeyName(parts[2]);
-                    m.getKeybind().setValue(code);
-                    configManager.saveClientConfig(moduleManager, hudElements);
-                    sendLocalMsg(mc, "§f" + m.getName() + " §7бинд -> §b" + m.getKeybind().getKeyLabel());
-                }
-                return true;
-            }
-            case ".config", ".cfg" -> {
-                if (parts.length == 1 || parts[1].equalsIgnoreCase("list")) {
-                    sendLocalMsg(mc, "§7Конфиги: §f" + String.join(", ", configManager.listAvailableConfigs()));
-                } else if (parts.length >= 3 && parts[1].equalsIgnoreCase("save")) {
-                    boolean ok = configManager.saveNamedConfig(parts[2], moduleManager, hudElements);
-                    sendLocalMsg(mc, ok ? "§aКонфиг сохранён: §f" + parts[2] : "§cОшибка сохранения.");
-                } else if (parts.length >= 3 && parts[1].equalsIgnoreCase("load")) {
-                    boolean ok = configManager.loadNamedConfig(parts[2], moduleManager, hudElements);
-                    sendLocalMsg(mc, ok ? "§aКонфиг загружен: §f" + parts[2] : "§cКонфиг не найден: §f" + parts[2]);
-                } else {
-                    sendLocalMsg(mc, "§7Использование: §f.config list §7| §f.config save <имя> §7| §f.config load <имя>");
-                }
-                return true;
-            }
-            default -> {
-                return false;
-            }
-        }
-    }
-
-    private void handleFriendCommand(MinecraftClient mc, String[] parts) {
-        if (parts.length == 1 || (parts.length == 2 && parts[1].equalsIgnoreCase("list"))) {
-            Set<String> friends = FriendsManager.get().getFriends();
-            sendLocalMsg(mc, friends.isEmpty() ? "§7Список друзей пуст." : "§7Друзья: §a" + String.join(", ", friends));
-        } else if (parts.length >= 2 && parts[1].equalsIgnoreCase("clear")) {
-            FriendsManager.get().clear();
-            sendLocalMsg(mc, "§7Список друзей очищен.");
-            ToastManager.get().push(I18n.tr("Друзья", "Friends"), I18n.tr("Список очищен", "List cleared"), 0xFFF43F5E);
-        } else if (parts.length >= 3 && (parts[1].equalsIgnoreCase("add") || parts[1].equals("+"))) {
-            String name = parts[2];
-            boolean added = FriendsManager.get().addFriend(name);
-            sendLocalMsg(mc, added ? "§a" + name + " §7добавлен в друзья." : "§e" + name + " §7уже в друзьях.");
-        } else if (parts.length >= 3 && (parts[1].equalsIgnoreCase("remove") || parts[1].equalsIgnoreCase("del") || parts[1].equals("-"))) {
-            String name = parts[2];
-            boolean removed = FriendsManager.get().removeFriend(name);
-            sendLocalMsg(mc, removed ? "§c" + name + " §7удалён из друзей." : "§e" + name + " §7не найден.");
-        } else {
-            sendLocalMsg(mc, "§7Использование: §f.friend add <ник> §7| §f.friend del <ник> §7| §f.friend list §7| §f.friend clear");
-        }
-    }
-
-    private void handleWaypointCommand(MinecraftClient mc, String[] parts) {
-        if (mc.player == null || mc.world == null) return;
-        if (parts.length == 1 || parts[1].equalsIgnoreCase("list")) {
-            var wps = moduleManager.waypoints.getWaypoints();
-            if (wps.isEmpty()) {
-                sendLocalMsg(mc, "§7Меток пока нет. Добавьте через §f.wp add <имя>");
-            } else {
-                StringBuilder sb = new StringBuilder("§7Метки: ");
-                for (int i = 0; i < wps.size(); i++) {
-                    var wp = wps.get(i);
-                    if (i > 0) sb.append("§7, ");
-                    sb.append("§b").append(wp.name).append(" §7(").append((int) wp.x).append(",").append((int) wp.y).append(",").append((int) wp.z).append(")");
-                }
-                sendLocalMsg(mc, sb.toString());
-            }
-        } else if (parts.length >= 3 && (parts[1].equalsIgnoreCase("add") || parts[1].equals("+"))) {
-            String name = parts[2];
-            String dim = mc.world.getRegistryKey().getValue().toString();
-            String worldKey = WaypointsModule.resolveCurrentWorldKey(mc);
-            moduleManager.waypoints.addWaypoint(name, mc.player.getX(), mc.player.getY(), mc.player.getZ(),
-                    moduleManager.waypoints.color.getValue(), dim, worldKey);
-            if (!moduleManager.waypoints.isEnabled()) {
-                moduleManager.waypoints.setEnabled(true);
-            }
-            sendLocalMsg(mc, "§aМетка добавлена: §f" + name);
-        } else if (parts.length >= 3 && (parts[1].equalsIgnoreCase("del") || parts[1].equalsIgnoreCase("remove") || parts[1].equals("-"))) {
-            boolean ok = moduleManager.waypoints.removeWaypoint(parts[2]);
-            sendLocalMsg(mc, ok ? "§cМетка удалена: §f" + parts[2] : "§eМетка не найдена: §f" + parts[2]);
-        } else if (parts.length >= 2 && parts[1].equalsIgnoreCase("clear")) {
-            moduleManager.waypoints.clearWaypoints();
-            sendLocalMsg(mc, "§7Все метки удалены.");
-        } else {
-            sendLocalMsg(mc, "§7Использование: §f.wp add <имя> §7| §f.wp del <имя> §7| §f.wp list §7| §f.wp clear");
-        }
-    }
-
-    private Module findModuleByQuery(String query) {
-        if (query == null || query.isBlank()) return null;
-        Module exact = moduleManager.getById(query);
-        if (exact != null) return exact;
-        String q = query.toLowerCase(Locale.ROOT);
-        for (Module m : moduleManager.getModules()) {
-            if (m.getName().toLowerCase(Locale.ROOT).contains(q) || m.getId().toLowerCase(Locale.ROOT).contains(q)) {
-                return m;
-            }
-        }
-        return null;
-    }
-
-    private static int parseKeyName(String raw) {
-        if (raw == null || raw.equalsIgnoreCase("none") || raw.equalsIgnoreCase("off")) {
-            return GLFW.GLFW_KEY_UNKNOWN;
-        }
-        String u = raw.toUpperCase(Locale.ROOT);
-        if (u.length() == 1 && u.charAt(0) >= 'A' && u.charAt(0) <= 'Z') {
-            return GLFW.GLFW_KEY_A + (u.charAt(0) - 'A');
-        }
-        return switch (u) {
-            case "RSHIFT" -> GLFW.GLFW_KEY_RIGHT_SHIFT;
-            case "LSHIFT" -> GLFW.GLFW_KEY_LEFT_SHIFT;
-            case "LALT", "ALT" -> GLFW.GLFW_KEY_LEFT_ALT;
-            case "RALT" -> GLFW.GLFW_KEY_RIGHT_ALT;
-            case "LCTRL", "CTRL" -> GLFW.GLFW_KEY_LEFT_CONTROL;
-            case "RCTRL" -> GLFW.GLFW_KEY_RIGHT_CONTROL;
-            case "M4" -> -103;
-            case "M5" -> -104;
-            default -> GLFW.GLFW_KEY_UNKNOWN;
-        };
-    }
-
-    private static void sendLocalMsg(MinecraftClient mc, String msg) {
-        if (mc.inGameHud != null && mc.inGameHud.getChatHud() != null) {
-            mc.inGameHud.getChatHud().addMessage(Text.literal("§7[§bAether§7] " + msg));
         }
     }
 
@@ -1154,11 +1121,19 @@ public final class AetherClientMain {
             } catch (Throwable ignored) {
             }
             try {
+                mediaPlayerHud.shutdown();
+            } catch (Throwable ignored) {
+            }
+            try {
                 clickGuiController.forceCloseImmediate(mc);
             } catch (Throwable ignored) {
             }
             try {
                 HitColorApplier.restore(mc);
+            } catch (Throwable ignored) {
+            }
+            try {
+                FriendsManager.resetInstance();
             } catch (Throwable ignored) {
             }
             try {
@@ -1173,6 +1148,7 @@ public final class AetherClientMain {
                 glGuard.save();
                 try {
                     glGuard.prepareForNanoVg();
+                    nanoVg.clearTextureCaches();
                     nanoVg.destroy();
                 } finally {
                     glGuard.restore();
@@ -1191,166 +1167,11 @@ public final class AetherClientMain {
     }
 
     public boolean onApplySwingOffset(Object matrixStackObj, Object armObj, float swingProgress) {
-        if (!moduleManager.swingAnimation.isEnabled()) return false;
-        if (!(matrixStackObj instanceof MatrixStack matrices)) return false;
-        if (!(armObj instanceof Arm arm)) return false;
-
-        MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc == null || mc.player == null) return false;
-        if (moduleManager.swingAnimation.ignoreMining.isEnabled() && mc.interactionManager != null && mc.interactionManager.isBreakingBlock()) {
-            return false;
-        }
-        if (moduleManager.swingAnimation.onlyAttacking.isEnabled() && mc.targetedEntity == null) {
-            return false;
-        }
-        if (!moduleManager.swingAnimation.offhandSwing.isEnabled() && arm != mc.player.getMainArm()) {
-            return false;
-        }
-
-        int side = arm == Arm.RIGHT ? 1 : -1;
-        float vmMult = moduleManager.viewmodel.isEnabled() ? moduleManager.viewmodel.swingMultiplier.asFloat() : 1.0f;
-        float progress = Math.max(0f, Math.min(1f, swingProgress * moduleManager.swingAnimation.swingSpeed.asFloat() * vmMult));
-        if (moduleManager.swingAnimation.smoothReturn.isEnabled()) {
-            progress = (float) Math.sin(progress * Math.PI * 0.5);
-        }
-        float sin1 = MathHelper.sin(progress * progress * (float) Math.PI);
-        float sin2 = MathHelper.sin(MathHelper.sqrt(progress) * (float) Math.PI);
-        float pitchAngle = moduleManager.swingAnimation.angle.asFloat();
-        float strength = moduleManager.swingAnimation.strength.asFloat();
-        String style = moduleManager.swingAnimation.mode.getValue();
-        float sinSmooth = (float) (Math.sin(progress * Math.PI) * 0.5f);
-
-        switch (style) {
-            case "Chop" -> {
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(45.0F * side));
-                matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(sin2 * -20.0F * side * strength));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(sin2 * -80.0F * strength + pitchAngle));
-                matrices.translate(0.4F * side, 0.2F, 0.2F);
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(20.0F * side));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-80.0F));
-            }
-            case "Twist" -> {
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(80.0F * side));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(sin2 * -90.0F * strength + pitchAngle));
-                matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees((sin1 - sin2) * 60.0F * side * strength));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-30.0F));
-            }
-            case "Swipe" -> {
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(70.0F * side));
-                matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(-20.0F * side));
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees((sin2 * sin1) * -5.0F * strength * side));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees((sin2 * sin1) * -120.0F * strength + pitchAngle));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-70.0F));
-            }
-            case "Down" -> {
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(76.0F * side));
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(sin2 * -5.0F * strength * side));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(sin2 * -155.0F * strength + pitchAngle));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-100.0F));
-            }
-            case "Smooth" -> {
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees((float) side * (45.0F + sin1 * -20.0F * strength)));
-                matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees((float) side * sin2 * -20.0F * strength));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(sin2 * -80.0F * strength + pitchAngle));
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees((float) side * -45.0F));
-                matrices.translate(0, -0.1f * sin2, 0);
-            }
-            case "Smooth 2" -> {
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(sin2 * -80.0F * strength + pitchAngle));
-                matrices.translate(0, -0.1f * sin2, 0);
-            }
-            case "Power" -> {
-                matrices.translate((-sinSmooth * sinSmooth * sin1) * side * strength, 0, 0);
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(61.0F * side));
-                matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(sin2 * strength * side));
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees((sin2 * sin1) * -5.0F * strength * side));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees((sin2 * sin1) * -30.0F * strength + pitchAngle));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-60.0F));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(sinSmooth * -60.0F * strength));
-            }
-            case "Feast" -> {
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(30.0F * side));
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(sin2 * 75.0F * side * strength));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(sin2 * -45.0F * strength + pitchAngle));
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(30.0F * side));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-80.0F));
-            }
-            case "Вращение" -> {
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees((float) side * (45.0F + sin2 * 80.0F * strength)));
-                matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees((float) side * (sin1 - sin2) * 50.0F * strength));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(sin2 * -70.0F * strength + pitchAngle));
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees((float) side * -45.0F));
-            }
-            case "Компактный" -> {
-                matrices.scale(0.85f, 0.85f, 0.85f);
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees((float) side * (35.0F + sin2 * -15.0F * strength)));
-                matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees((float) side * sin2 * -12.0F * strength));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(sin2 * -50.0F * strength + pitchAngle));
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees((float) side * -35.0F));
-            }
-            case "1.7 Vanilla" -> {
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees((float) side * (45.0F + sin1 * -20.0F * strength)));
-                matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees((float) side * sin2 * -20.0F * strength));
-                matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(sin2 * -80.0F * strength + pitchAngle));
-                matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees((float) side * -45.0F));
-            }
-            default -> {
-                return false;
-            }
-        }
-        return true;
+        return handViewmodelController.onApplySwingOffset(matrixStackObj, armObj, swingProgress);
     }
 
     public boolean onApplyEquipOffset(Object matrixStackObj, Object armObj, float equipProgress) {
-        boolean vmOn = moduleManager.viewmodel.isEnabled();
-        boolean noEquip = moduleManager.swingAnimation.isEnabled() && moduleManager.swingAnimation.noEquipReset.isEnabled();
-        if (!vmOn && !noEquip) return false;
-        if (!(matrixStackObj instanceof MatrixStack matrices)) return false;
-        if (!(armObj instanceof Arm arm)) return false;
-
-        int side = arm == Arm.RIGHT ? 1 : -1;
-        float eqProg = noEquip ? 0f : equipProgress;
-
-        if (!vmOn) {
-            matrices.translate((float) side * 0.56F, -0.52F + eqProg * -0.6F, -0.72F);
-            return true;
-        }
-
-        MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc != null && mc.player != null) {
-            if (moduleManager.viewmodel.mainHandOnly.isEnabled() && arm != mc.player.getMainArm()) {
-                return false;
-            }
-        }
-
-        boolean isMainHand = mc != null && mc.player != null && arm == mc.player.getMainArm();
-        float offX, offY, offZ, sc;
-        if (moduleManager.viewmodel.separateHands.isEnabled() && !isMainHand) {
-            offX = moduleManager.viewmodel.offhandX.asFloat();
-            offY = moduleManager.viewmodel.offhandY.asFloat();
-            offZ = moduleManager.viewmodel.offhandZ.asFloat();
-            sc = moduleManager.viewmodel.offhandScale.asFloat();
-        } else {
-            boolean mirror = moduleManager.viewmodel.mirrorHands.isEnabled();
-            offX = moduleManager.viewmodel.posX.asFloat() * (mirror ? (float) side : 1.0f);
-            offY = moduleManager.viewmodel.posY.asFloat();
-            offZ = moduleManager.viewmodel.posZ.asFloat();
-            sc = moduleManager.viewmodel.scale.asFloat();
-        }
-
-        matrices.translate((float) side * 0.56F + offX, -0.52F + eqProg * -0.6F + offY, -0.72F + offZ);
-        if (sc != 1.0f && sc > 0.01f) {
-            matrices.scale(sc, sc, sc);
-        }
-
-        boolean mirrorRot = moduleManager.viewmodel.mirrorHands.isEnabled();
-        float pitch = moduleManager.viewmodel.rotPitch.asFloat();
-        float yaw = moduleManager.viewmodel.rotYaw.asFloat() * (mirrorRot ? (float) side : 1.0f);
-        float roll = moduleManager.viewmodel.rotRoll.asFloat() * (mirrorRot ? (float) side : 1.0f);
-        if (pitch != 0f) matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(pitch));
-        if (yaw != 0f) matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(yaw));
-        if (roll != 0f) matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(roll));
-        return true;
+        return handViewmodelController.onApplyEquipOffset(matrixStackObj, armObj, equipProgress);
     }
 
     public ModuleManager getModuleManager() {
@@ -1359,5 +1180,9 @@ public final class AetherClientMain {
 
     public static AetherClientMain getInstance() {
         return instance;
+    }
+
+    public static long getCurrentFrameId() {
+        return currentFrameId;
     }
 }

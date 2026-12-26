@@ -1,5 +1,6 @@
 package dev.aetherclient.client.module.impl;
 
+import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.Category;
 import dev.aetherclient.client.module.Module;
 import dev.aetherclient.client.module.setting.BooleanSetting;
@@ -19,6 +20,8 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.Locale;
+
 public final class FastSwapModule extends Module {
     public static final String[] ITEM_CHOICES = {
             "Талисман (Талик)",
@@ -34,18 +37,54 @@ public final class FastSwapModule extends Module {
             "Ветровой заряд"
     };
 
+    private static final String[] ITEM_CHOICES_EN = {
+            "Talisman",
+            "Orb / Sphere",
+            "Plain Totem",
+            "Any Totem",
+            "Shield",
+            "Golden Apple",
+            "Enchanted Apple",
+            "Ender Pearl",
+            "Firework Rocket",
+            "Mace",
+            "Wind Charge"
+    };
+
     public final ModeSetting targetHand = addSetting(
-            new ModeSetting("target_hand", "Целевой слот", "Левая рука (Offhand)", "Левая рука (Offhand)", "Хотбар (Выбор)").withEn("Target Slot")
+            new ModeSetting("target_hand", "Целевой слот", "Левая рука (Offhand)",
+                    "Левая рука (Offhand)", "Хотбар (Выбор)")
+                    .withEnOptions("Offhand", "Hotbar Select")
+                    .<ModeSetting>withEn("Target Slot")
+                    .<ModeSetting>withGroup("Основные", "General")
     );
     public final ModeSetting item1 = addSetting(
-            new ModeSetting("item1", "Первый предмет", "Талисман (Талик)", ITEM_CHOICES).withEn("First Item")
+            new ModeSetting("item1", "Первый предмет", "Талисман (Талик)", ITEM_CHOICES)
+                    .withEnOptions(ITEM_CHOICES_EN)
+                    .<ModeSetting>withEn("First Item")
+                    .<ModeSetting>withGroup("Основные", "General")
     );
     public final ModeSetting item2 = addSetting(
-            new ModeSetting("item2", "Второй предмет", "Шар / Сфера", ITEM_CHOICES).withEn("Second Item")
+            new ModeSetting("item2", "Второй предмет", "Шар / Сфера", ITEM_CHOICES)
+                    .withEnOptions(ITEM_CHOICES_EN)
+                    .<ModeSetting>withEn("Second Item")
+                    .<ModeSetting>withGroup("Основные", "General")
     );
-    public final KeybindSetting key = addSetting(new KeybindSetting("key", "Клавиша смены", GLFW.GLFW_KEY_UNKNOWN).withEn("Swap Key"));
-    public final BooleanSetting freezeMovement = addSetting(new BooleanSetting("freeze_movement", "Останавливать движение при инв-свапе", true).withEn("Freeze Movement On Inv Swap"));
-    public final BooleanSetting autoCloseInv = addSetting(new BooleanSetting("auto_close", "Закрывать инвентарь для сервера", true).withEn("Auto Close Server Inventory"));
+    public final KeybindSetting key = addSetting(
+            new KeybindSetting("key", "Клавиша смены", GLFW.GLFW_KEY_UNKNOWN)
+                    .<KeybindSetting>withEn("Swap Key")
+                    .<KeybindSetting>withGroup("Основные", "General")
+    );
+    public final BooleanSetting freezeMovement = addSetting(
+            new BooleanSetting("freeze_movement", "Останавливать движение при инв-свапе", true)
+                    .<BooleanSetting>withEn("Freeze Movement On Inv Swap")
+                    .<BooleanSetting>withGroup("Безопасность", "Safety")
+    );
+    public final BooleanSetting autoCloseInv = addSetting(
+            new BooleanSetting("auto_close", "Закрывать инвентарь для сервера", true)
+                    .<BooleanSetting>withEn("Auto Close Server Inventory")
+                    .<BooleanSetting>withGroup("Безопасность", "Safety")
+    );
 
     private boolean swapping = false;
     private int swapTicks = 0;
@@ -59,13 +98,22 @@ public final class FastSwapModule extends Module {
         setEn("Fast Swap", "Toggle between 2 items in offhand or hotbar with one key");
     }
 
+    @Override
+    protected void onDisable() {
+        swapping = false;
+        swapTicks = 0;
+        targetInvSlot = -1;
+        pendingDesired = null;
+        isOffhandSwap = true;
+    }
+
     public boolean isSwapping() {
         return swapping;
     }
 
     public void triggerSwap(MinecraftClient mc) {
         if (!isEnabled() || mc == null || mc.player == null) return;
-        if (swapping) return; // Wait for active artificial inventory swap to finish
+        if (swapping) return;
 
         String type1 = item1.getValue();
         String type2 = item2.getValue();
@@ -81,14 +129,13 @@ public final class FastSwapModule extends Module {
             desired = type2;
         } else if (matches2 && !matches1) {
             desired = type1;
+        } else if (type1.equals(lastSwapped)) {
+            desired = type2;
         } else {
-            // If current stack is neither (e.g. empty, or holding food/shield) or ambiguous
-            if (type1.equals(lastSwapped)) {
-                desired = type2;
-            } else {
-                desired = type1;
-            }
+            desired = type1;
         }
+
+        String displayDesired = item1.getDisplayValueFor(desired);
 
         // 1. Check hotbar first (slots 0-8)
         int hotbarSlot = findHotbarSlot(mc, desired);
@@ -111,16 +158,23 @@ public final class FastSwapModule extends Module {
                     }
                 }
                 lastSwapped = desired;
-                ToastManager.get().push("Свап", "В левую руку: " + desired, 0xFF10B981);
+                ToastManager.get().push(
+                        I18n.tr("Свап", "Fast Swap"),
+                        I18n.tr("В левую руку: ", "To offhand: ") + displayDesired,
+                        0xFF10B981
+                );
                 return;
             } else {
-                // Hotbar selection mode
                 if (mc.player.networkHandler != null) {
                     mc.player.networkHandler.sendPacket(new UpdateSelectedSlotC2SPacket(hotbarSlot));
                 }
                 mc.player.getInventory().setSelectedSlot(hotbarSlot);
                 lastSwapped = desired;
-                ToastManager.get().push("Свап", "Выбран слот: " + (hotbarSlot + 1) + " (" + desired + ")", 0xFF10B981);
+                ToastManager.get().push(
+                        I18n.tr("Свап", "Fast Swap"),
+                        I18n.tr("Выбран слот: ", "Selected slot: ") + (hotbarSlot + 1) + " (" + displayDesired + ")",
+                        0xFF10B981
+                );
                 return;
             }
         }
@@ -132,8 +186,11 @@ public final class FastSwapModule extends Module {
             return;
         }
 
-        // Item not found anywhere in inventory
-        ToastManager.get().push("Свап", desired + " не найден в инвентаре!", 0xFFF43F5E);
+        ToastManager.get().push(
+                I18n.tr("Свап", "Fast Swap"),
+                displayDesired + I18n.tr(" не найден в инвентаре!", " not found in inventory!"),
+                0xFFF43F5E
+        );
     }
 
     private void startInventorySwap(MinecraftClient mc, int invSlot, String desired, boolean offhandMode) {
@@ -143,7 +200,6 @@ public final class FastSwapModule extends Module {
         pendingDesired = desired;
         isOffhandSwap = offhandMode;
 
-        // Immediately cancel sprint and freeze movement velocity so server does not flag
         if (freezeMovement.isEnabled()) {
             mc.player.setSprinting(false);
             mc.player.setVelocity(0.0, mc.player.getVelocity().y, 0.0);
@@ -157,7 +213,6 @@ public final class FastSwapModule extends Module {
     public void onTick(MinecraftClient mc) {
         if (!swapping || mc == null || mc.player == null) return;
 
-        // While artificial inventory is open, strictly prevent moving
         if (freezeMovement.isEnabled()) {
             mc.player.setSprinting(false);
             mc.player.setVelocity(0.0, mc.player.getVelocity().y, 0.0);
@@ -169,11 +224,9 @@ public final class FastSwapModule extends Module {
         swapTicks++;
 
         if (swapTicks == 1) {
-            // Step 1: Perform the inventory slot swap on PlayerScreenHandler
             if (mc.interactionManager != null) {
                 int syncId = mc.player.playerScreenHandler.syncId;
                 if (isOffhandSwap) {
-                    // Button 40 swaps with offhand slot
                     mc.interactionManager.clickSlot(syncId, targetInvSlot, 40, SlotActionType.SWAP, mc.player);
                 } else {
                     int selected = mc.player.getInventory().getSelectedSlot();
@@ -181,17 +234,20 @@ public final class FastSwapModule extends Module {
                 }
             }
         } else if (swapTicks == 2) {
-            // Step 2: Artificially close the inventory container for the server
             if (autoCloseInv.isEnabled() && mc.player.networkHandler != null) {
                 int syncId = mc.player.playerScreenHandler.syncId;
                 mc.player.networkHandler.sendPacket(new CloseHandledScreenC2SPacket(syncId));
             }
         } else if (swapTicks >= 3) {
-            // Step 3: Sequence complete - unfreeze movement
             swapping = false;
             swapTicks = 0;
             lastSwapped = pendingDesired;
-            ToastManager.get().push("Свап", "Свапнут из инвентаря: " + pendingDesired, 0xFF10B981);
+            String displayDesired = item1.getDisplayValueFor(pendingDesired);
+            ToastManager.get().push(
+                    I18n.tr("Свап", "Fast Swap"),
+                    I18n.tr("Свапнут из инвентаря: ", "Swapped from inventory: ") + displayDesired,
+                    0xFF10B981
+            );
         }
     }
 
@@ -213,16 +269,17 @@ public final class FastSwapModule extends Module {
 
     public static boolean isMatching(ItemStack stack, String typeName) {
         if (stack == null || stack.isEmpty()) return false;
-        String name = stack.getName().getString().toLowerCase();
+        String name = stack.getName().getString().toLowerCase(Locale.ROOT);
         StringBuilder textBuilder = new StringBuilder(name);
         try {
             var loreComp = stack.get(DataComponentTypes.LORE);
             if (loreComp != null) {
                 for (var line : loreComp.lines()) {
-                    textBuilder.append(" ").append(line.getString().toLowerCase());
+                    textBuilder.append(" ").append(line.getString().toLowerCase(Locale.ROOT));
                 }
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        }
         String fullText = textBuilder.toString();
 
         boolean isTalik = fullText.contains("талисман") || fullText.contains("талик") || fullText.contains("talisman");

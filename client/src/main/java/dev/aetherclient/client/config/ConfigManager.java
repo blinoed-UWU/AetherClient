@@ -7,6 +7,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.aetherclient.client.hud.HudElement;
+import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.Module;
 import dev.aetherclient.client.module.ModuleManager;
 import dev.aetherclient.client.module.impl.WaypointsModule;
@@ -32,6 +33,7 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -40,10 +42,86 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 /**
- * Syncs theme settings with AetherLauncher's loader_settings.json and atomically persists
- * in-game module states, favorites, settings, HUD positions, and waypoints.
+ * Syncs theme settings with AetherLauncher's loader_settings.json, atomically persists
+ * in-game module states, favorites, settings, HUD positions, and waypoints, and provides
+ * 5 curated presets with automatic pre-preset backup & undo (never touching user named configs).
  */
 public final class ConfigManager {
+    public enum PresetId {
+        VANILLA_CLEAN(
+                "vanilla_clean",
+                "Vanilla+ Clean",
+                "Vanilla+ Clean",
+                "Минималистичный HUD, плавный зум, авто-спринт и базовый QoL",
+                "Minimalist HUD, smooth zoom, toggle sprint, and clean QoL essentials",
+                9
+        ),
+        COMPETITIVE_PVP(
+                "pvp_121",
+                "1.21 Competitive PvP",
+                "1.21 Competitive PvP",
+                "Target HUD, хит-звуки, кулдауны, прочность брони, NoRender и PvP-утилиты",
+                "Target HUD, hit sounds, cooldowns, durability alerts, NoRender, and 1.21 PvP tools",
+                18
+        ),
+        SMP_CRYSTAL(
+                "smp_crystal",
+                "SMP / Crystal Pro",
+                "SMP / Crystal Pro",
+                "Метки, границы чанков, превью шалкера, прогноз жемчуга, Hole ESP и AutoText",
+                "Waypoints, chunk borders, shulker preview, pearl predict, Hole ESP, and AutoText",
+                17
+        ),
+        CINEMATIC(
+                "cinematic",
+                "Cinematic Showcase",
+                "Cinematic Showcase",
+                "Кастомное небо, атмосфера, мировые частицы, шлейфы, плавная камера и косметика",
+                "Custom sky, ambience, world particles, trails, smooth camera tweaks, and cosmetics",
+                16
+        ),
+        FPS_BOOST(
+                "fps_boost",
+                "FPS Boost",
+                "FPS Boost",
+                "Лёгкий HUD, Eco FPS Reducer и чистый NoRender без тяжёлых эффектов",
+                "Lightweight HUD, Eco FPS Reducer, and clean NoRender with zero heavy shaders",
+                6
+        );
+
+        private final String id;
+        private final String nameRu;
+        private final String nameEn;
+        private final String descRu;
+        private final String descEn;
+        private final int moduleCountHint;
+
+        PresetId(String id, String nameRu, String nameEn, String descRu, String descEn, int moduleCountHint) {
+            this.id = id;
+            this.nameRu = nameRu;
+            this.nameEn = nameEn;
+            this.descRu = descRu;
+            this.descEn = descEn;
+            this.moduleCountHint = moduleCountHint;
+        }
+
+        public String getId() {
+            return id;
+        }
+
+        public String getDisplayName() {
+            return I18n.tr(nameRu, nameEn);
+        }
+
+        public String getDescription() {
+            return I18n.tr(descRu, descEn);
+        }
+
+        public int getModuleCountHint() {
+            return moduleCountHint;
+        }
+    }
+
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final int MAX_DECOMPRESSED_BYTES = 512 * 1024;
 
@@ -51,12 +129,17 @@ public final class ConfigManager {
     private final Path loaderStateFile;
     private final Path clientConfigFile;
     private final Path waypointsFile;
+    private final Path prePresetBackupFile;
 
     private long lastLoaderModified = -1L;
     private int syncedSeedArgb = 0xFF7C5CFF;
     private boolean syncedDarkMode = true;
     private String syncedLanguage = "RU";
     private String activeConfigName = "client";
+
+    private JsonObject prePresetBackup;
+    private List<String> cachedConfigList;
+    private long cachedConfigListMs = 0L;
 
     public ConfigManager() {
         this(resolveRootDir());
@@ -67,6 +150,7 @@ public final class ConfigManager {
         this.loaderStateFile = rootDir.resolve("loader_settings.json");
         this.clientConfigFile = rootDir.resolve("configs").resolve("client.json");
         this.waypointsFile = rootDir.resolve("waypoints.json");
+        this.prePresetBackupFile = rootDir.resolve("backups").resolve("pre_preset_backup.json");
     }
 
     public int getSyncedSeedArgb() {
@@ -83,6 +167,148 @@ public final class ConfigManager {
 
     public String getActiveConfigName() {
         return activeConfigName;
+    }
+
+    public boolean hasPresetBackup() {
+        return prePresetBackup != null || Files.exists(prePresetBackupFile);
+    }
+
+    public boolean applyPresetById(String presetId, ModuleManager moduleManager, List<HudElement> hudElements) {
+        if (presetId == null || presetId.isBlank()) return false;
+        String norm = presetId.trim().toLowerCase(Locale.ROOT);
+        for (PresetId p : PresetId.values()) {
+            if (p.getId().equalsIgnoreCase(norm) || p.name().equalsIgnoreCase(norm)
+                    || p.getDisplayName().toLowerCase(Locale.ROOT).contains(norm)) {
+                return applyPreset(p, moduleManager, hudElements);
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Captures a full backup of the user's current module/HUD state before applying a curated preset
+     * (never deleting or altering any named user configs in configs/*.json).
+     */
+    public boolean applyPreset(PresetId preset, ModuleManager moduleManager, List<HudElement> hudElements) {
+        if (preset == null || moduleManager == null || hudElements == null) return false;
+
+        // Automatic pre-preset backup
+        prePresetBackup = buildConfigJson(moduleManager, hudElements);
+        writeJsonAtomically(prePresetBackupFile, GSON.toJson(prePresetBackup));
+
+        for (Module m : moduleManager.getModules()) {
+            if (m != moduleManager.clickGui) {
+                m.setEnabled(false);
+            }
+        }
+
+        // Baseline safe interface modules
+        moduleManager.hud.setEnabled(true);
+        moduleManager.notifications.setEnabled(true);
+
+        switch (preset) {
+            case VANILLA_CLEAN -> {
+                moduleManager.fullbright.setEnabled(true);
+                moduleManager.zoom.setEnabled(true);
+                moduleManager.autoSprint.setEnabled(true);
+                moduleManager.toggleSneak.setEnabled(true);
+                moduleManager.chatEnhancements.setEnabled(true);
+                moduleManager.shulkerPreview.setEnabled(true);
+                moduleManager.screenshotPro.setEnabled(true);
+            }
+            case COMPETITIVE_PVP -> {
+                moduleManager.fullbright.setEnabled(true);
+                moduleManager.zoom.setEnabled(true);
+                moduleManager.autoSprint.setEnabled(true);
+                moduleManager.toggleSneak.setEnabled(true);
+                moduleManager.targetHud.setEnabled(true);
+                moduleManager.crosshair.setEnabled(true);
+                moduleManager.hitSound.setEnabled(true);
+                moduleManager.hitColor.setEnabled(true);
+                moduleManager.hitParticles.setEnabled(true);
+                moduleManager.swingAnimation.setEnabled(true);
+                moduleManager.noRender.setEnabled(true);
+                moduleManager.antiBlind.setEnabled(true);
+                moduleManager.dynamicFov.setEnabled(true);
+                moduleManager.durabilityAlert.setEnabled(true);
+                moduleManager.totemEffects.setEnabled(true);
+                moduleManager.damageVignette.setEnabled(true);
+            }
+            case SMP_CRYSTAL -> {
+                moduleManager.fullbright.setEnabled(true);
+                moduleManager.zoom.setEnabled(true);
+                moduleManager.autoSprint.setEnabled(true);
+                moduleManager.waypoints.setEnabled(true);
+                moduleManager.chunkBorders.setEnabled(true);
+                moduleManager.shulkerPreview.setEnabled(true);
+                moduleManager.pearlPredict.setEnabled(true);
+                moduleManager.holeEsp.setEnabled(true);
+                moduleManager.itemEsp.setEnabled(true);
+                moduleManager.durabilityAlert.setEnabled(true);
+                moduleManager.autoText.setEnabled(true);
+                moduleManager.itemScroller.setEnabled(true);
+                moduleManager.scoreboard.setEnabled(true);
+                moduleManager.tabList.setEnabled(true);
+                moduleManager.chatEnhancements.setEnabled(true);
+            }
+            case CINEMATIC -> {
+                moduleManager.fullbright.setEnabled(true);
+                moduleManager.zoom.setEnabled(true);
+                moduleManager.freeLook.setEnabled(true);
+                moduleManager.cameraTweaks.setEnabled(true);
+                moduleManager.customSky.setEnabled(true);
+                moduleManager.ambience.setEnabled(true);
+                moduleManager.worldParticles.setEnabled(true);
+                moduleManager.trails.setEnabled(true);
+                moduleManager.jumpCircles.setEnabled(true);
+                moduleManager.cosmetics.setEnabled(true);
+                moduleManager.customHotbar.setEnabled(true);
+                moduleManager.customBossbar.setEnabled(true);
+                moduleManager.tabList.setEnabled(true);
+                moduleManager.scoreboard.setEnabled(true);
+            }
+            case FPS_BOOST -> {
+                moduleManager.fpsReducer.setEnabled(true);
+                moduleManager.noRender.setEnabled(true);
+                moduleManager.fullbright.setEnabled(true);
+                moduleManager.autoSprint.setEnabled(true);
+                moduleManager.hud.blurHud.setValue(false);
+                moduleManager.clickGui.blurRadius.setValue(0.0);
+            }
+            default -> {
+                return false;
+            }
+        }
+
+        saveClientConfig(moduleManager, hudElements);
+        return true;
+    }
+
+    /**
+     * Restores the exact configuration snapshot captured before the last preset was applied.
+     */
+    public boolean undoLastPreset(ModuleManager moduleManager, List<HudElement> hudElements) {
+        if (moduleManager == null || hudElements == null) return false;
+        JsonObject snapshot = prePresetBackup;
+        if (snapshot == null && Files.exists(prePresetBackupFile)) {
+            try {
+                String raw = Files.readString(prePresetBackupFile, StandardCharsets.UTF_8);
+                snapshot = JsonParser.parseString(raw).getAsJsonObject();
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+        if (snapshot == null) return false;
+        boolean ok = applyConfigJson(snapshot, moduleManager, hudElements);
+        if (ok) {
+            prePresetBackup = null;
+            try {
+                Files.deleteIfExists(prePresetBackupFile);
+            } catch (IOException ignored) {
+            }
+            saveClientConfig(moduleManager, hudElements);
+        }
+        return ok;
     }
 
     public boolean pollLoaderThemeIfChanged() {
@@ -159,6 +385,20 @@ public final class ConfigManager {
         }
         root.add("modules", modsObj);
 
+        String customAlias = moduleManager.nameProtect.getCustomAlias();
+        if (customAlias != null && !customAlias.isEmpty()) {
+            root.addProperty("nameProtectCustomAlias", customAlias);
+        }
+
+        Map<Integer, String> customMacros = moduleManager.autoText.getCustomMacros();
+        if (!customMacros.isEmpty()) {
+            JsonObject macrosObj = new JsonObject();
+            for (Map.Entry<Integer, String> entry : customMacros.entrySet()) {
+                macrosObj.addProperty(String.valueOf(entry.getKey()), entry.getValue());
+            }
+            root.add("autoTextMacros", macrosObj);
+        }
+
         Map<Integer, Item> customPreset = moduleManager.invArranger.getCustomPreset();
         if (customPreset != null && !customPreset.isEmpty()) {
             JsonObject presetObj = new JsonObject();
@@ -224,6 +464,26 @@ public final class ConfigManager {
                     } catch (Exception ignored) {
                     }
                 }
+            }
+
+            if (root.has("nameProtectCustomAlias") && root.get("nameProtectCustomAlias").isJsonPrimitive()) {
+                moduleManager.nameProtect.setCustomAlias(root.get("nameProtectCustomAlias").getAsString());
+            } else {
+                moduleManager.nameProtect.setCustomAlias("");
+            }
+
+            if (root.has("autoTextMacros") && root.get("autoTextMacros").isJsonObject()) {
+                Map<Integer, String> macros = new HashMap<>();
+                for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject("autoTextMacros").entrySet()) {
+                    try {
+                        int slot = Integer.parseInt(entry.getKey());
+                        if (entry.getValue().isJsonPrimitive()) {
+                            macros.put(slot, entry.getValue().getAsString());
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                moduleManager.autoText.loadCustomMacros(macros);
             }
 
             if (root.has("invArrangerPreset") && root.get("invArrangerPreset").isJsonObject()) {
@@ -375,6 +635,7 @@ public final class ConfigManager {
 
     public void saveClientConfig(ModuleManager moduleManager, List<HudElement> hudElements) {
         saveConfigToFile(clientConfigFile, moduleManager, hudElements);
+        invalidateConfigListCache();
     }
 
     public boolean saveConfigToFile(Path targetFile, ModuleManager moduleManager, List<HudElement> hudElements) {
@@ -397,7 +658,7 @@ public final class ConfigManager {
         } catch (IOException ignored) {
             try {
                 Files.deleteIfExists(tmp);
-            } catch (IOException ignored2) {
+            } catch (IOException expected) {
             }
             return false;
         }
@@ -413,7 +674,16 @@ public final class ConfigManager {
         }
     }
 
+    public void invalidateConfigListCache() {
+        cachedConfigList = null;
+        cachedConfigListMs = 0L;
+    }
+
     public List<String> listAvailableConfigs() {
+        long now = System.currentTimeMillis();
+        if (cachedConfigList != null && (now - cachedConfigListMs) < 1000L) {
+            return cachedConfigList;
+        }
         List<String> list = new ArrayList<>();
         try {
             Path configsDir = rootDir.resolve("configs");
@@ -430,10 +700,13 @@ public final class ConfigManager {
             }
         } catch (Exception ignored) {
         }
+        Collections.sort(list);
         if (!list.contains("client")) {
             list.add(0, "client");
         }
-        return list;
+        cachedConfigList = Collections.unmodifiableList(list);
+        cachedConfigListMs = now;
+        return cachedConfigList;
     }
 
     public boolean saveNamedConfig(String name, ModuleManager moduleManager, List<HudElement> hudElements) {
@@ -441,7 +714,9 @@ public final class ConfigManager {
         String sanitized = name.trim().replaceAll("[^a-zA-Z0-9_\\-.]", "_");
         activeConfigName = sanitized;
         Path target = rootDir.resolve("configs").resolve(sanitized + ".json");
-        return saveConfigToFile(target, moduleManager, hudElements);
+        boolean ok = saveConfigToFile(target, moduleManager, hudElements);
+        invalidateConfigListCache();
+        return ok;
     }
 
     public boolean loadNamedConfig(String name, ModuleManager moduleManager, List<HudElement> hudElements) {
@@ -464,7 +739,9 @@ public final class ConfigManager {
             if (sanitized.equals(activeConfigName)) {
                 activeConfigName = "client";
             }
-            return Files.deleteIfExists(target);
+            boolean deleted = Files.deleteIfExists(target);
+            invalidateConfigListCache();
+            return deleted;
         } catch (Exception ignored) {
             return false;
         }

@@ -1,7 +1,10 @@
 package dev.aetherclient.launcher.core.inject
 
 import com.sun.tools.attach.VirtualMachine
+import dev.aetherclient.launcher.core.i18n.LauncherStrings
 import dev.aetherclient.launcher.core.model.JvmProcessInfo
+import dev.aetherclient.launcher.core.model.LogEntry
+import dev.aetherclient.launcher.core.model.LogLevel
 import dev.aetherclient.launcher.core.platform.HashUtils
 import dev.aetherclient.launcher.core.platform.LauncherPaths
 import kotlinx.coroutines.Dispatchers
@@ -14,13 +17,38 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 object JvmInjector {
     private const val ACTIVE_CACHE_TTL_MS = 15_000L
+    private const val MAX_RECENT_LOGS = 80
+    private val timeFmt = DateTimeFormatter.ofPattern("HH:mm:ss")
 
     private val pidLocks = ConcurrentHashMap<String, Mutex>()
     private val activePidCache = ConcurrentHashMap<String, Long>()
+    private val recentEvents = CopyOnWriteArrayList<LogEntry>()
+
+    fun recordEvent(level: LogLevel, message: String, source: String = "Launcher") {
+        val entry = LogEntry(
+            timestamp = LocalTime.now().format(timeFmt),
+            level = level,
+            source = source,
+            message = message
+        )
+        recentEvents.add(entry)
+        while (recentEvents.size > MAX_RECENT_LOGS) {
+            runCatching { recentEvents.removeAt(0) }
+        }
+    }
+
+    fun getRecentEvents(): List<LogEntry> = recentEvents.toList()
+
+    fun clearRecentEvents() {
+        recentEvents.clear()
+    }
 
     private fun isAlive(pid: String): Boolean =
         pid.toLongOrNull()?.let { ProcessHandle.of(it).map { h -> h.isAlive }.orElse(false) } ?: false
@@ -48,8 +76,8 @@ object JvmInjector {
     )
 
     private val versionArgRegex = Regex("""--version\s+(1\.\d+(?:\.\d+)?)""")
-    private val versionPathRegex = Regex("""(?:minecraft[-/]|instances[/\\][^/\\]*?\b)(1\.\d+(?:\.\d+)?)""")
-    private val instanceRegex = Regex("""[/\\]instances[/\\]([^/\\]+)[/\\]natives""")
+    private val versionPathRegex = Regex("""(?:minecraft[-/]|instances[/\\][^/\\]*?\b|profiles[/\\][^/\\]*?\b)(1\.\d+(?:\.\d+)?)""")
+    private val instanceRegex = Regex("""[/\\](?:instances|profiles)[/\\]([^/\\]+)[/\\]natives""")
 
     fun isAttachAvailable(): Boolean {
         return runCatching {
@@ -222,13 +250,20 @@ object JvmInjector {
     suspend fun injectAgent(
         pid: String,
         agentJar: Path,
-        options: String = ""
+        options: String = "",
+        isEnglish: Boolean = false
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        withTimeoutOrNull(8000L) {
+        val timed = withTimeoutOrNull(8000L) {
             getPidLock(pid).withLock {
                 runCatching {
                     if (!Files.isRegularFile(agentJar)) {
-                        error("Файл агента не найден: ${agentJar.toAbsolutePath()}")
+                        val msg = LauncherStrings.tr(
+                            isEnglish,
+                            "Файл агента не найден: ${agentJar.toAbsolutePath()}",
+                            "Agent file not found: ${agentJar.toAbsolutePath()}"
+                        )
+                        recordEvent(LogLevel.ERROR, msg, "Attach")
+                        error(msg)
                     }
                     val stagedJar = stageVersionedAgentJar(agentJar)
                     val effectiveOptions = buildString {
@@ -239,6 +274,7 @@ object JvmInjector {
                         append("jar=")
                         append(stagedJar.toAbsolutePath().normalize())
                     }
+                    recordEvent(LogLevel.AETHER, "Attaching to PID $pid (${stagedJar.fileName})", "Attach")
                     val vm = VirtualMachine.attach(pid)
                     try {
                         val active = "true".equals(
@@ -254,8 +290,15 @@ object JvmInjector {
                                 }.getOrNull()?.takeIf { it.isNotBlank() }
                                 activePidCache.remove(pid)
                                 if (remoteErr != null) {
-                                    error("Ошибка инициализации агента: $remoteErr")
+                                    val msg = LauncherStrings.tr(
+                                        isEnglish,
+                                        "Ошибка инициализации агента: $remoteErr",
+                                        "Agent initialization failed: $remoteErr"
+                                    )
+                                    recordEvent(LogLevel.ERROR, msg, "Attach")
+                                    error(msg)
                                 }
+                                recordEvent(LogLevel.ERROR, "loadAgent failed: ${loadErr.message}", "Attach")
                                 throw loadErr
                             }
                             val remoteErr = runCatching {
@@ -263,16 +306,32 @@ object JvmInjector {
                             }.getOrNull()?.takeIf { it.isNotBlank() }
                             if (remoteErr != null) {
                                 activePidCache.remove(pid)
-                                error("Ошибка инициализации агента: $remoteErr")
+                                val msg = LauncherStrings.tr(
+                                    isEnglish,
+                                    "Ошибка инициализации агента: $remoteErr",
+                                    "Agent initialization failed: $remoteErr"
+                                )
+                                recordEvent(LogLevel.ERROR, msg, "Attach")
+                                error(msg)
                             }
                         }
                         activePidCache[pid] = System.currentTimeMillis()
+                        recordEvent(LogLevel.AETHER, "AetherClient active in PID $pid", "Attach")
                     } finally {
                         runCatching { vm.detach() }
                     }
                 }
             }
-        } ?: Result.failure(IllegalStateException("Превышено время ожидания подключения к JVM ($pid)"))
+        }
+        timed ?: run {
+            val timeoutMsg = LauncherStrings.tr(
+                isEnglish,
+                "Превышено время ожидания подключения к JVM ($pid)",
+                "Timed out attaching to JVM ($pid)"
+            )
+            recordEvent(LogLevel.ERROR, timeoutMsg, "Attach")
+            Result.failure(IllegalStateException(timeoutMsg))
+        }
     }
 
     private fun stageVersionedAgentJar(sourceJar: Path): Path {

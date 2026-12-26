@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.Test
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -9,7 +10,7 @@ plugins {
 }
 
 group = "dev.aetherclient"
-version = "1.0.0"
+version = "1.3.0"
 
 kotlin {
     jvm("desktop") {
@@ -32,16 +33,10 @@ kotlin {
             implementation(libs.material.kolor)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
-
-            implementation(libs.ktor.client.core)
-            implementation(libs.ktor.client.cio)
-            implementation(libs.ktor.client.content.negotiation)
-            implementation(libs.ktor.serialization.kotlinx.json)
         }
 
         desktopMain.dependencies {
             implementation(compose.desktop.currentOs)
-            implementation("org.jetbrains.skiko:skiko-awt-runtime-windows-x64:0.150.2")
             implementation(libs.kotlinx.coroutines.swing)
         }
 
@@ -61,6 +56,12 @@ tasks.matching { it.name.contains("ProcessResources", ignoreCase = true) }.confi
     dependsOn(":agent:copyAgentToLauncherResources")
 }
 
+tasks.withType<Test>().configureEach {
+    System.getProperty("aether.snapshotDir")?.let {
+        systemProperty("aether.snapshotDir", it)
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "dev.aetherclient.launcher.MainKt"
@@ -69,7 +70,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb, TargetFormat.AppImage)
             modules("jdk.attach", "java.management", "jdk.unsupported")
             packageName = "AetherLauncher"
-            packageVersion = "1.0.0"
+            packageVersion = "1.3.0"
             description = "Material Design 3 launcher for AetherClient (Minecraft 1.21.11 Fabric)"
             vendor = "AetherClient"
 

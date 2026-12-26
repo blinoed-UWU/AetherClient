@@ -5,28 +5,34 @@ import dev.aetherclient.client.module.impl.AntiBlindModule;
 import dev.aetherclient.client.module.impl.ArrowsModule;
 import dev.aetherclient.client.module.impl.AspectRatioModule;
 import dev.aetherclient.client.module.impl.AutoSprintModule;
+import dev.aetherclient.client.module.impl.AutoTextModule;
 import dev.aetherclient.client.module.impl.AutoToolModule;
 import dev.aetherclient.client.module.impl.AutoTpAcceptModule;
 import dev.aetherclient.client.module.impl.BlockOverlayModule;
 import dev.aetherclient.client.module.impl.BreadcrumbsModule;
+import dev.aetherclient.client.module.impl.CameraTweaksModule;
 import dev.aetherclient.client.module.impl.ChamsModule;
 import dev.aetherclient.client.module.impl.ChatEnhancementsModule;
 import dev.aetherclient.client.module.impl.ChestStealerModule;
 import dev.aetherclient.client.module.impl.ChinaHatModule;
+import dev.aetherclient.client.module.impl.ChunkBordersModule;
 import dev.aetherclient.client.module.impl.ClickGuiModule;
 import dev.aetherclient.client.module.impl.ClickPearlModule;
 import dev.aetherclient.client.module.impl.ColorFilterModule;
 import dev.aetherclient.client.module.impl.CosmeticsModule;
 import dev.aetherclient.client.module.impl.CrosshairModule;
+import dev.aetherclient.client.module.impl.CustomBossbarModule;
 import dev.aetherclient.client.module.impl.CustomHotbarModule;
 import dev.aetherclient.client.module.impl.CustomScoreboardModule;
 import dev.aetherclient.client.module.impl.CustomSkyModule;
 import dev.aetherclient.client.module.impl.CustomTabListModule;
 import dev.aetherclient.client.module.impl.DamageVignetteModule;
 import dev.aetherclient.client.module.impl.DiscordRpcModule;
+import dev.aetherclient.client.module.impl.DurabilityAlertModule;
 import dev.aetherclient.client.module.impl.DynamicFovModule;
 import dev.aetherclient.client.module.impl.EspModule;
 import dev.aetherclient.client.module.impl.FastSwapModule;
+import dev.aetherclient.client.module.impl.FpsReducerModule;
 import dev.aetherclient.client.module.impl.FreeLookModule;
 import dev.aetherclient.client.module.impl.FreecamModule;
 import dev.aetherclient.client.module.impl.FullbrightModule;
@@ -61,6 +67,7 @@ import dev.aetherclient.client.module.impl.TNTTimerModule;
 import dev.aetherclient.client.module.impl.TargetEspModule;
 import dev.aetherclient.client.module.impl.TargetHudModule;
 import dev.aetherclient.client.module.impl.TimeChangerModule;
+import dev.aetherclient.client.module.impl.ToggleSneakModule;
 import dev.aetherclient.client.module.impl.TotemEffectsModule;
 import dev.aetherclient.client.module.impl.TracersModule;
 import dev.aetherclient.client.module.impl.TrailsModule;
@@ -76,7 +83,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Registry holding all Aether Client modules (69 modules organized across 6 clean categories).
+ * Registry holding all Aether Client modules (77 modules organized across 6 clean categories).
  */
 public final class ModuleManager {
     private final List<Module> modules = new ArrayList<>();
@@ -151,6 +158,13 @@ public final class ModuleManager {
     public final SaturationOverlayModule saturationOverlay = register(new SaturationOverlayModule());
     public final ChatEnhancementsModule chatEnhancements = register(new ChatEnhancementsModule());
     public final ScreenshotProModule screenshotPro = register(new ScreenshotProModule());
+    public final CustomBossbarModule customBossbar = register(new CustomBossbarModule());
+    public final DurabilityAlertModule durabilityAlert = register(new DurabilityAlertModule());
+    public final ChunkBordersModule chunkBorders = register(new ChunkBordersModule());
+    public final ToggleSneakModule toggleSneak = register(new ToggleSneakModule());
+    public final AutoTextModule autoText = register(new AutoTextModule());
+    public final CameraTweaksModule cameraTweaks = register(new CameraTweaksModule());
+    public final FpsReducerModule fpsReducer = register(new FpsReducerModule());
 
     private <M extends Module> M register(M module) {
         modules.add(module);

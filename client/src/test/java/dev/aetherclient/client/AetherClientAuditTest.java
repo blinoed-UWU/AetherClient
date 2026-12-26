@@ -25,10 +25,14 @@ import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.Category;
 import dev.aetherclient.client.module.Module;
 import dev.aetherclient.client.module.ModuleManager;
+import dev.aetherclient.client.module.impl.CustomScoreboardModule;
 import dev.aetherclient.client.module.setting.BooleanSetting;
+import dev.aetherclient.client.module.setting.ColorSetting;
+import dev.aetherclient.client.module.setting.KeybindSetting;
 import dev.aetherclient.client.module.setting.ModeSetting;
 import dev.aetherclient.client.module.setting.NumberSetting;
 import dev.aetherclient.client.module.setting.Setting;
+import dev.aetherclient.client.notify.ToastManager;
 import dev.aetherclient.client.render.WorldToScreen;
 import dev.aetherclient.client.theme.AetherPalette;
 import net.minecraft.util.math.Vec3d;
@@ -37,8 +41,10 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.lwjgl.glfw.GLFW;
 
 import java.awt.Color;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -47,6 +53,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,10 +84,10 @@ class AetherClientAuditTest {
     }
 
     @Test
-    void allModulesHaveUniqueIdsValidCategoriesBilingualCopyAndValidSettings() {
+    void all77ModulesHaveUniqueIdsValidCategoriesBilingualCopyAndValidSettings() {
         ModuleManager mm = new ModuleManager();
         List<Module> modules = mm.getModules();
-        assertTrue(modules.size() >= 69, "Expected at least 69 modules, found " + modules.size());
+        assertEquals(77, modules.size(), "Expected exactly 77 registered modules, found " + modules.size());
 
         Set<String> seenIds = new HashSet<>();
         EnumSet<Category> populatedCategories = EnumSet.noneOf(Category.class);
@@ -108,6 +115,7 @@ class AetherClientAuditTest {
                 I18n.setLang("EN");
                 assertFalse(s.getName().isBlank(), "Blank EN setting name " + s.getId() + " in " + m.getId());
                 assertNotNull(s.getValue(), "Null default value for " + s.getId() + " in " + m.getId());
+                assertFalse(s.isModified(), "Fresh setting should not report modified: " + m.getId() + "." + s.getId());
 
                 if (s instanceof NumberSetting ns) {
                     assertTrue(ns.getMin() <= ns.getValue() && ns.getValue() <= ns.getMax(),
@@ -116,19 +124,145 @@ class AetherClientAuditTest {
                 } else if (s instanceof ModeSetting ms) {
                     assertTrue(ms.getModes().contains(ms.getValue()),
                             "Default mode not in list for " + m.getId() + "." + ms.getId());
+                    assertFalse(ms.getDisplayValue().isBlank(),
+                            "Blank display value for " + m.getId() + "." + ms.getId());
                 }
             }
         }
 
         assertEquals(EnumSet.allOf(Category.class), populatedCategories, "Every Category must have at least one module");
 
-        // Verify resetSettings restores modified values cleanly
-        BooleanSetting b = mm.esp.nametags;
-        boolean orig = b.isEnabled();
-        b.setValue(!orig);
-        mm.esp.resetSettings();
-        assertEquals(orig, b.isEnabled());
+        // Verify all 7 new modules exist by ID
+        for (String expectedId : List.of(
+                "custom_bossbar", "durability_alert", "chunk_borders",
+                "toggle_sneak", "auto_text", "camera_tweaks", "fps_reducer"
+        )) {
+            assertNotNull(mm.getById(expectedId), "Missing new module: " + expectedId);
+        }
+
+        // Verify TargetHud barStyle exposes all 5 styles
+        assertEquals(5, mm.targetHud.barStyle.getModes().size());
+        assertTrue(mm.targetHud.barStyle.getModes().contains("Сегменты"));
+        assertTrue(mm.targetHud.barStyle.getModes().contains("Сплошной"));
+        assertTrue(mm.targetHud.barStyle.getModes().contains("Волна"));
+
         I18n.setLang("RU");
+    }
+
+    @Test
+    void settingsTrackModifiedStateResetToDefaultAndLocalizeModeDisplayValues() {
+        BooleanSetting bs = new BooleanSetting("b", "Флаг", false)
+                .<BooleanSetting>withEn("Flag")
+                .<BooleanSetting>withDesc("Описание RU", "Description EN")
+                .<BooleanSetting>withGroup("Группа", "Group");
+        NumberSetting ns = new NumberSetting("n", "Число", 1.0, 0.0, 5.0, 0.5);
+        ModeSetting ms = new ModeSetting("m", "Режим", "Градиент", "Градиент", "Сегменты", "Волна")
+                .withEnOptions("Gradient", "Segments", "Wave");
+        ColorSetting cs = new ColorSetting("c", "Цвет", 0xFF7C5CFF);
+        KeybindSetting ks = new KeybindSetting("k", "Бинд", GLFW.GLFW_KEY_UNKNOWN);
+
+        assertFalse(bs.isModified());
+        assertFalse(ns.isModified());
+        assertFalse(ms.isModified());
+        assertFalse(cs.isModified());
+        assertFalse(ks.isModified());
+
+        bs.setValue(true);
+        ns.setValue(2.5);
+        ms.setValue("Волна");
+        cs.setValue(0xFF38BDF8);
+        ks.setValue(GLFW.GLFW_KEY_R);
+
+        assertTrue(bs.isModified());
+        assertTrue(ns.isModified());
+        assertTrue(ms.isModified());
+        assertTrue(cs.isModified());
+        assertTrue(ks.isModified());
+
+        // Verify bilingual description, group, and ModeSetting display value without breaking serialized getValue()
+        I18n.setLang("RU");
+        assertEquals("Описание RU", bs.getDesc());
+        assertEquals("Группа", bs.getGroup());
+        assertEquals("Волна", ms.getValue());
+        assertEquals("Волна", ms.getDisplayValue());
+
+        I18n.setLang("EN");
+        assertEquals("Description EN", bs.getDesc());
+        assertEquals("Group", bs.getGroup());
+        assertEquals("Волна", ms.getValue(), "Internal serialized mode value must stay stable in EN mode");
+        assertEquals("Wave", ms.getDisplayValue(), "Display value must localize to EN");
+
+        bs.resetToDefault();
+        ns.resetToDefault();
+        ms.resetToDefault();
+        cs.resetToDefault();
+        ks.resetToDefault();
+
+        assertFalse(bs.isModified());
+        assertFalse(ns.isModified());
+        assertFalse(ms.isModified());
+        assertFalse(cs.isModified());
+        assertFalse(ks.isModified());
+        assertEquals(0f, bs.animProgress, 1e-4f);
+        assertEquals(-1f, ns.visualRatio, 1e-4f);
+
+        I18n.setLang("RU");
+    }
+
+    @Test
+    void toastManagerRightAndTopPlacementHandlesRussianCapitalizationAndEnglish() {
+        assertTrue(ToastManager.isRightPosition("Правый верх"));
+        assertTrue(ToastManager.isTopPosition("Правый верх"));
+
+        assertTrue(ToastManager.isRightPosition("Правый низ"));
+        assertFalse(ToastManager.isTopPosition("Правый низ"));
+
+        assertFalse(ToastManager.isRightPosition("Левый верх"));
+        assertTrue(ToastManager.isTopPosition("Левый верх"));
+
+        assertFalse(ToastManager.isRightPosition("Левый низ"));
+        assertFalse(ToastManager.isTopPosition("Левый низ"));
+
+        assertTrue(ToastManager.isRightPosition("Top Right"));
+        assertTrue(ToastManager.isTopPosition("Top Right"));
+        assertFalse(ToastManager.isRightPosition("Bottom Left"));
+        assertFalse(ToastManager.isTopPosition("Bottom Left"));
+    }
+
+    @Test
+    void waypointsDeathNumberingNeverCollidesWhenRotatingHistory() {
+        ModuleManager mm = new ModuleManager();
+        mm.waypoints.maxDeathPoints.setValue(3.0);
+        for (int i = 0; i < 6; i++) {
+            mm.waypoints.recordDeathWaypoint(i * 10.0, 64.0, 0.0, "minecraft:overworld", "srv:test.gg");
+        }
+        assertEquals(3, mm.waypoints.getWaypoints().size(), "Death history should stay pinned at limit 3");
+        assertEquals("Death #4", mm.waypoints.getWaypoints().get(0).name);
+        assertEquals("Death #5", mm.waypoints.getWaypoints().get(1).name);
+        assertEquals("Death #6", mm.waypoints.getWaypoints().get(2).name);
+    }
+
+    @Test
+    void dotCommandKeyParserAndNameProtectAndScoreboardMaskingWorkCleanly() {
+        assertEquals(GLFW.GLFW_KEY_0, DotCommandHandler.parseKeyName("0"));
+        assertEquals(GLFW.GLFW_KEY_9, DotCommandHandler.parseKeyName("9"));
+        assertEquals(GLFW.GLFW_KEY_F1, DotCommandHandler.parseKeyName("F1"));
+        assertEquals(GLFW.GLFW_KEY_F12, DotCommandHandler.parseKeyName("f12"));
+        assertEquals(GLFW.GLFW_KEY_SPACE, DotCommandHandler.parseKeyName("SPACE"));
+        assertEquals(GLFW.GLFW_KEY_TAB, DotCommandHandler.parseKeyName("TAB"));
+        assertEquals(-102, DotCommandHandler.parseKeyName("M3"));
+        assertEquals(-103, DotCommandHandler.parseKeyName("M4"));
+        assertEquals(GLFW.GLFW_KEY_UNKNOWN, DotCommandHandler.parseKeyName("none"));
+
+        ModuleManager mm = new ModuleManager();
+        mm.nameProtect.setEnabled(true);
+        mm.nameProtect.setCustomAlias("ShadowNinja");
+        String filtered = mm.nameProtect.filterText("Hey Steve123, ready for duels?", "Steve123");
+        assertEquals("Hey ShadowNinja, ready for duels?", filtered);
+        assertNotEquals("ShadowNinja", filtered);
+
+        assertEquals("Join AetherClient.dev today", CustomScoreboardModule.maskServerDomains("Join PLAY.EXAMPLE.GG today"));
+        assertEquals("AetherClient.dev", CustomScoreboardModule.maskServerDomains("MC.HYPIXEL.NET"));
     }
 
     @Test
@@ -205,11 +339,9 @@ class AetherClientAuditTest {
     void worldToScreenClipsNearPlaneAndComputesExactBearings() {
         WorldToScreen wts = new WorldToScreen();
         Matrix4f proj = new Matrix4f().perspective((float) Math.toRadians(70.0), 16f / 9f, 0.05f, 1000f);
-        // Camera at origin looking down -Z (identity quaternion)
         wts.prepareDirectForTest(Vec3d.ZERO, new Quaternionf(), proj, 1920f, 1080f);
 
         float[] seg = new float[4];
-        // Segment starting behind camera (+2 in Z) and ending ahead (-4 in Z)
         boolean visible = wts.projectClippedSegment(0.0, 0.0, 2.0, 0.0, 0.0, -4.0, seg);
         assertTrue(visible, "Segment crossing near plane must clip cleanly and remain visible");
         for (float v : seg) {
@@ -218,10 +350,8 @@ class AetherClientAuditTest {
         assertEquals(960f, seg[2], 2.0f, "Point directly ahead must project to screen center X");
         assertEquals(540f, seg[3], 2.0f, "Point directly ahead must project to screen center Y");
 
-        // Segment fully behind camera (+2 -> +5 in Z) must be rejected
         assertFalse(wts.projectClippedSegment(0.0, 0.0, 2.0, 0.0, 0.0, 5.0, seg));
 
-        // Camera view space: forward (-Z) -> -PI/2 (top), right (+X) -> 0, behind (+Z) -> +PI/2 (bottom), left (-X) -> PI
         Vector3f viewDir = new Vector3f();
         wts.projectDirection(0.0, 0.0, -10.0, viewDir);
         assertEquals((float) (-Math.PI * 0.5), WorldToScreen.computeHorizontalBearing(viewDir), 1e-3f);
@@ -234,7 +364,7 @@ class AetherClientAuditTest {
     }
 
     @Test
-    void configManagerRoundtripsStateWaypointsAndNeverPersistsTransientModules(@TempDir Path tempDir) {
+    void configManagerRoundtripsStatePresetsUndoBackupAndPreservesNamedConfigs(@TempDir Path tempDir) {
         ModuleManager mm1 = new ModuleManager();
         List<HudElement> huds1 = buildAllHudElements(mm1);
         ConfigManager cm1 = new ConfigManager(tempDir);
@@ -244,7 +374,14 @@ class AetherClientAuditTest {
         mm1.tntTimer.setEnabled(true);
         mm1.unHook.setEnabled(true);
         mm1.freecam.setEnabled(true);
+        mm1.nameProtect.setCustomAlias("AetherHero");
+        mm1.autoText.setCustomMacro(2, "/lobby skywars");
         huds1.get(0).setNormPosition(0.25f, 0.35f);
+
+        // Create a user personal named config to verify presets never delete it
+        assertTrue(cm1.saveNamedConfig("my_personal_pvp", mm1, huds1));
+        Path personalConfigPath = tempDir.resolve("configs").resolve("my_personal_pvp.json");
+        assertTrue(Files.exists(personalConfigPath));
 
         mm1.waypoints.addWaypoint("HomeBase", 120.0, 64.0, -45.0, 0xFF38BDF8, "minecraft:overworld", "sp:TestWorld");
         cm1.saveWaypoints(mm1.waypoints);
@@ -263,10 +400,26 @@ class AetherClientAuditTest {
         assertTrue(mm2.tntTimer.isEnabled());
         assertFalse(mm2.unHook.isEnabled(), "UnHook must never persist as enabled");
         assertFalse(mm2.freecam.isEnabled(), "Freecam must never persist as enabled");
+        assertEquals("AetherHero", mm2.nameProtect.getCustomAlias());
+        assertEquals("/lobby skywars", mm2.autoText.getMacroText(2));
         assertEquals(0.25f, huds2.get(0).getNormX(), 1e-4f);
         assertEquals(0.35f, huds2.get(0).getNormY(), 1e-4f);
         assertEquals(1, mm2.waypoints.getWaypoints().size());
         assertEquals("HomeBase", mm2.waypoints.getWaypoints().get(0).name);
+
+        // Apply curated preset & verify backup + undo restores exact prior state + preserves named user configs
+        assertEquals(5, ConfigManager.PresetId.values().length);
+        assertTrue(cm2.applyPreset(ConfigManager.PresetId.FPS_BOOST, mm2, huds2));
+        assertTrue(cm2.hasPresetBackup());
+        assertTrue(mm2.fpsReducer.isEnabled());
+        assertFalse(mm2.esp.isEnabled());
+        assertTrue(Files.exists(personalConfigPath), "Presets must never delete user named configs");
+
+        assertTrue(cm2.undoLastPreset(mm2, huds2));
+        assertFalse(cm2.hasPresetBackup());
+        assertTrue(mm2.esp.isEnabled(), "Undo preset must restore prior enabled modules");
+        assertEquals("AetherHero", mm2.nameProtect.getCustomAlias());
+        assertTrue(Files.exists(personalConfigPath));
 
         // Verify share-code import into a fresh manager
         ModuleManager mm3 = new ModuleManager();

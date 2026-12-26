@@ -127,6 +127,21 @@ public abstract class HudElement {
     }
 
     /**
+     * Optional per-tick client logic hook invoked from {@code AetherClientMain.onClientTick}.
+     */
+    public void onTick(MinecraftClient mc) {
+    }
+
+    /**
+     * When true, {@code AetherClientMain} skips wrapping the standard {@code (ex, ey)} HUD
+     * scale/pop transform so world-anchored widgets can scale cleanly around their own
+     * projected 3D anchor coordinates.
+     */
+    public boolean usesCustomWorldAnchor(MinecraftClient mc, boolean editMode) {
+        return false;
+    }
+
+    /**
      * Advances the enter/exit animation toward the visibility target.
      *
      * @return current raw progress in [0..1]

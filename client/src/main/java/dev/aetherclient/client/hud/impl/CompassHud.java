@@ -8,20 +8,28 @@ import dev.aetherclient.client.render.NanoVgEngine;
 import dev.aetherclient.client.render.Render2D;
 import dev.aetherclient.client.theme.AetherPalette;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.entry.RegistryEntry;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
+import net.minecraft.world.biome.Biome;
 import org.lwjgl.nanovg.NanoVG;
 
-import java.lang.reflect.Method;
-import java.util.Locale;
-
 /**
- * Tape compass with 15-degree ticks, smooth edge alpha fade, and integrated biome/dimension caption.
+ * Tape compass with 15-degree ticks, smooth edge alpha fade, and integrated biome/dimension caption
+ * backed by a zero-reflection dimension-keyed 4x4x4 biome cache.
  */
 public final class CompassHud extends HudElement {
     private static final String[] DIRS_RU = {"С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ"};
     private static final String[] DIRS_EN = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
 
     private final HudModule hudModule;
+
+    private RegistryKey<World> cachedDimKey;
+    private int cachedQBX = Integer.MIN_VALUE;
+    private int cachedQBY = Integer.MIN_VALUE;
+    private int cachedQBZ = Integer.MIN_VALUE;
+    private String cachedBiomeLabel = "";
 
     public CompassHud(HudModule hudModule) {
         super("compass", "Компас", 0.500f, 0.075f);
@@ -102,7 +110,7 @@ public final class CompassHud extends HudElement {
         Render2D.drawFilledPoly3(vg, cx, y + 5.5f, cx - 3f, y + 2f, cx + 3f, y + 2f, palette.primary, 0, 0f);
 
         // Integrated biome + bearing degree caption cleanly inside height
-        String caption = biomeLabel(mc);
+        String caption = resolveBiomeLabel(mc);
         if (caption.isEmpty()) caption = dimensionLabel(mc);
         String line = caption + "  ·  " + Math.round(compassYaw) + "°";
         Render2D.drawText(vg, line, cx, y + 33.5f, 8.6f, palette.onSurfaceVariant,
@@ -119,30 +127,30 @@ public final class CompassHud extends HudElement {
         };
     }
 
-    private static BlockPos lastBiomePos;
-    private static String cachedBiomeLabel = "";
-
-    private static String biomeLabel(MinecraftClient mc) {
-        try {
-            if (mc.world == null || mc.player == null) return "";
-            BlockPos pos = mc.player.getBlockPos();
-            if (pos.equals(lastBiomePos)) return cachedBiomeLabel;
-            lastBiomePos = pos;
-            Object entry = mc.world.getBiome(pos);
-            if (entry == null) return "";
-            Method getKey = entry.getClass().getMethod("getKey");
-            Object opt = getKey.invoke(entry);
-            Object key = opt.getClass().getMethod("get").invoke(opt);
-            Object id = key.getClass().getMethod("getValue").invoke(key);
-            String path = (String) id.getClass().getMethod("getPath").invoke(id);
-            if (path == null || path.isEmpty()) return "";
-            String clean = path.replace('_', ' ');
-            String label = clean.substring(0, 1).toUpperCase(Locale.ROOT) + clean.substring(1);
-            cachedBiomeLabel = label;
-            return label;
-        } catch (Throwable ignored) {
+    private String resolveBiomeLabel(MinecraftClient mc) {
+        if (mc == null || mc.world == null || mc.player == null) {
             return "";
         }
+        BlockPos pos = mc.player.getBlockPos();
+        RegistryKey<World> dimKey = mc.world.getRegistryKey();
+        int qx = pos.getX() >> 2;
+        int qy = pos.getY() >> 2;
+        int qz = pos.getZ() >> 2;
+        if (dimKey == cachedDimKey && qx == cachedQBX && qy == cachedQBY && qz == cachedQBZ) {
+            return cachedBiomeLabel;
+        }
+        cachedDimKey = dimKey;
+        cachedQBX = qx;
+        cachedQBY = qy;
+        cachedQBZ = qz;
+        try {
+            RegistryEntry<Biome> entry = mc.world.getBiome(pos);
+            String path = entry != null ? entry.getKey().map(k -> k.getValue().getPath()).orElse("") : "";
+            cachedBiomeLabel = CoordsHud.prettifyBiomePath(path);
+        } catch (Throwable ignored) {
+            cachedBiomeLabel = "";
+        }
+        return cachedBiomeLabel;
     }
 
     private static float normalizeAngle(float deg) {

@@ -16,3 +16,6 @@ launcher/dist/*.res
 launcher/dist/*.jar
 *.tar.gz
 *.zip
+web/node_modules/
+web/dist/
+.impeccable/

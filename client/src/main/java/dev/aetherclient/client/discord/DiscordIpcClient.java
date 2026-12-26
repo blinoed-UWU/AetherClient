@@ -1,6 +1,5 @@
 package dev.aetherclient.client.discord;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 import java.io.File;
@@ -169,6 +168,10 @@ public final class DiscordIpcClient implements AutoCloseable {
     }
 
     public synchronized void updatePresence(String details, String state, String serverIp) {
+        updatePresence(details, state, serverIp, true);
+    }
+
+    public synchronized void updatePresence(String details, String state, String serverIp, boolean showElapsed) {
         if (!connected.get() && !connect()) {
             return;
         }
@@ -181,23 +184,20 @@ public final class DiscordIpcClient implements AutoCloseable {
                 activity.addProperty("state", state);
             }
 
-            JsonObject timestamps = new JsonObject();
-            timestamps.addProperty("start", startTimestamp);
-            activity.add("timestamps", timestamps);
+            if (showElapsed) {
+                JsonObject timestamps = new JsonObject();
+                timestamps.addProperty("start", startTimestamp);
+                activity.add("timestamps", timestamps);
+            }
 
             JsonObject assets = new JsonObject();
             assets.addProperty("large_image", "aether");
             assets.addProperty("large_text", "AetherClient 1.21.11");
-            assets.addProperty("small_image", "tg");
-            assets.addProperty("small_text", "@shadowwtls");
+            if (serverIp != null && !serverIp.isBlank()) {
+                assets.addProperty("small_image", "aether");
+                assets.addProperty("small_text", serverIp);
+            }
             activity.add("assets", assets);
-
-            JsonArray buttons = new JsonArray();
-            JsonObject tgBtn = new JsonObject();
-            tgBtn.addProperty("label", "Telegram Канал");
-            tgBtn.addProperty("url", "https://t.me/shadowwtls");
-            buttons.add(tgBtn);
-            activity.add("buttons", buttons);
 
             JsonObject args = new JsonObject();
             args.addProperty("pid", (int) ProcessHandle.current().pid());

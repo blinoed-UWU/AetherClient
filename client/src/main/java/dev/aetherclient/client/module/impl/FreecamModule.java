@@ -6,14 +6,56 @@ import dev.aetherclient.client.module.setting.BooleanSetting;
 import dev.aetherclient.client.module.setting.NumberSetting;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.OtherClientPlayerEntity;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.PlayerInput;
+import net.minecraft.util.math.Box;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.Locale;
 
 public final class FreecamModule extends Module {
-    public final NumberSetting flySpeed = addSetting(new NumberSetting("fly_speed", "Скорость полёта", 1.2, 0.2, 5.0, 0.1).withEn("Fly Speed"));
-    public final BooleanSetting noClip = addSetting(new BooleanSetting("noclip", "Проходить сквозь блоки", true).withEn("No-clip"));
-    public final BooleanSetting freezePlayer = addSetting(new BooleanSetting("freeze_player", "Заморозить игрока", true).withEn("Freeze Player"));
+    public final NumberSetting flySpeed = addSetting(
+            new NumberSetting("fly_speed", "Скорость полёта", 1.2, 0.2, 5.0, 0.1)
+                    .<NumberSetting>withEn("Fly Speed")
+                    .<NumberSetting>withGroup("Движение", "Movement")
+    );
+    public final NumberSetting speedBoost = addSetting(
+            new NumberSetting("speed_boost", "Ускорение (Спринт)", 2.0, 1.0, 4.0, 0.25)
+                    .<NumberSetting>withEn("Sprint Speed Boost")
+                    .<NumberSetting>withGroup("Движение", "Movement")
+                    .<NumberSetting>withDesc("Множитель скорости при удержании клавиши спринта", "Speed multiplier while holding the sprint key")
+    );
+    public final NumberSetting verticalSpeed = addSetting(
+            new NumberSetting("vertical_speed", "Вертикальная скорость", 1.0, 0.3, 3.0, 0.1)
+                    .<NumberSetting>withEn("Vertical Speed")
+                    .<NumberSetting>withGroup("Движение", "Movement")
+    );
+    public final BooleanSetting noClip = addSetting(
+            new BooleanSetting("noclip", "Проходить сквозь блоки", true)
+                    .<BooleanSetting>withEn("No-clip")
+                    .<BooleanSetting>withGroup("Поведение", "Behavior")
+                    .<BooleanSetting>withDesc("При выключении камера останавливается перед твёрдыми блоками", "When off, the camera collides smoothly with solid blocks")
+    );
+    public final BooleanSetting freezePlayer = addSetting(
+            new BooleanSetting("freeze_player", "Заморозить игрока", true)
+                    .<BooleanSetting>withEn("Freeze Player")
+                    .<BooleanSetting>withGroup("Поведение", "Behavior")
+                    .<BooleanSetting>withDesc("Блокирует передачу клавиш движения реальному персонажу", "Prevents movement keys from moving your actual player")
+    );
+    public final BooleanSetting showOriginalPlayer = addSetting(
+            new BooleanSetting("show_original", "Показывать тело игрока", true)
+                    .<BooleanSetting>withEn("Show Original Player")
+                    .<BooleanSetting>withGroup("Поведение", "Behavior")
+    );
+    public final BooleanSetting resetOnDamage = addSetting(
+            new BooleanSetting("reset_on_damage", "Выключать при уроне", true)
+                    .<BooleanSetting>withEn("Disable on Damage")
+                    .<BooleanSetting>withGroup("Безопасность", "Safety")
+                    .<BooleanSetting>withDesc("Автоматически возвращает камеру к игроку при получении урона", "Automatically returns camera to player if damaged")
+    );
 
     private OtherClientPlayerEntity dummy;
     private ClientWorld startWorld;
@@ -49,6 +91,7 @@ public final class FreecamModule extends Module {
         dummy.noClip = noClip.isEnabled();
         dummy.getAbilities().flying = true;
         dummy.getAbilities().allowFlying = true;
+        dummy.setInvisible(!showOriginalPlayer.isEnabled());
 
         mc.world.addEntity(dummy);
         mc.setCameraEntity(dummy);
@@ -64,7 +107,8 @@ public final class FreecamModule extends Module {
             if (dummy != null) {
                 try {
                     dummy.discard();
-                } catch (Throwable ignored) {}
+                } catch (Throwable ignored) {
+                }
                 dummy = null;
             }
         }
@@ -90,9 +134,46 @@ public final class FreecamModule extends Module {
             setEnabled(false);
             return;
         }
+        if (resetOnDamage.isEnabled() && mc.player.hurtTime > 0) {
+            setEnabled(false);
+            return;
+        }
 
-        if (freezePlayer.isEnabled() && mc.player.input != null) {
-            mc.player.input.playerInput = PlayerInput.DEFAULT;
+        // Read raw physical keys BEFORE clearing MC KeyBindings so freezePlayer cleanly stops the real body
+        boolean screenOpen = mc.currentScreen != null;
+        double forward = 0.0;
+        double strafe = 0.0;
+        double up = 0.0;
+        boolean boost = false;
+
+        if (!screenOpen && mc.options != null) {
+            if (isBindingPhysicallyDown(mc, mc.options.forwardKey)) forward += 1.0;
+            if (isBindingPhysicallyDown(mc, mc.options.backKey)) forward -= 1.0;
+            if (isBindingPhysicallyDown(mc, mc.options.leftKey)) strafe += 1.0;
+            if (isBindingPhysicallyDown(mc, mc.options.rightKey)) strafe -= 1.0;
+            if (isBindingPhysicallyDown(mc, mc.options.jumpKey)) up += 1.0;
+            if (isBindingPhysicallyDown(mc, mc.options.sneakKey)) up -= 1.0;
+            boost = isBindingPhysicallyDown(mc, mc.options.sprintKey);
+        }
+
+        if (freezePlayer.isEnabled() && mc.options != null) {
+            mc.options.forwardKey.setPressed(false);
+            mc.options.backKey.setPressed(false);
+            mc.options.leftKey.setPressed(false);
+            mc.options.rightKey.setPressed(false);
+            mc.options.jumpKey.setPressed(false);
+            mc.options.sneakKey.setPressed(false);
+            mc.options.sprintKey.setPressed(false);
+            if (mc.player.input != null) {
+                mc.player.input.playerInput = PlayerInput.DEFAULT;
+            }
+        }
+
+        // Normalize diagonal horizontal input so diagonal flight is not sqrt(2)x faster
+        double horizLen = Math.hypot(forward, strafe);
+        if (horizLen > 1.0) {
+            forward /= horizLen;
+            strafe /= horizLen;
         }
 
         dummy.setYaw(camYaw);
@@ -101,23 +182,13 @@ public final class FreecamModule extends Module {
         dummy.setBodyYaw(camYaw);
         dummy.noClip = noClip.isEnabled();
         dummy.getAbilities().flying = true;
+        dummy.setInvisible(!showOriginalPlayer.isEnabled());
 
-        double speed = flySpeed.asFloat() * 0.65;
-        double forward = 0;
-        double strafe = 0;
-        double up = 0;
-
-        if (mc.options.forwardKey.isPressed()) forward += 1;
-        if (mc.options.backKey.isPressed()) forward -= 1;
-        if (mc.options.leftKey.isPressed()) strafe += 1;
-        if (mc.options.rightKey.isPressed()) strafe -= 1;
-        if (mc.options.jumpKey.isPressed()) up += 1;
-        if (mc.options.sneakKey.isPressed()) up -= 1;
-
+        double baseSpeed = flySpeed.asFloat() * 0.65 * (boost ? speedBoost.asFloat() : 1.0);
         double yawRad = Math.toRadians(camYaw);
-        double dx = (strafe * Math.cos(yawRad) - forward * Math.sin(yawRad)) * speed;
-        double dz = (forward * Math.cos(yawRad) + strafe * Math.sin(yawRad)) * speed;
-        double dy = up * speed;
+        double dx = (strafe * Math.cos(yawRad) - forward * Math.sin(yawRad)) * baseSpeed;
+        double dz = (forward * Math.cos(yawRad) + strafe * Math.sin(yawRad)) * baseSpeed;
+        double dy = up * baseSpeed * verticalSpeed.asFloat();
 
         dummy.lastX = dummy.getX();
         dummy.lastY = dummy.getY();
@@ -126,8 +197,47 @@ public final class FreecamModule extends Module {
         dummy.lastRenderY = dummy.getY();
         dummy.lastRenderZ = dummy.getZ();
 
-        dummy.setPosition(dummy.getX() + dx, dummy.getY() + dy, dummy.getZ() + dz);
+        double curX = dummy.getX();
+        double curY = dummy.getY();
+        double curZ = dummy.getZ();
+
+        if (noClip.isEnabled()) {
+            dummy.setPosition(curX + dx, curY + dy, curZ + dz);
+        } else {
+            // Axis-separated solid block collision check so camera slides smoothly along walls
+            Box box = dummy.getBoundingBox();
+            double moveX = dx;
+            double moveY = dy;
+            double moveZ = dz;
+            if (Math.abs(moveX) > 1e-6 && !mc.world.isSpaceEmpty(dummy, box.offset(moveX, 0.0, 0.0))) {
+                moveX = 0.0;
+            }
+            Box afterX = box.offset(moveX, 0.0, 0.0);
+            if (Math.abs(moveY) > 1e-6 && !mc.world.isSpaceEmpty(dummy, afterX.offset(0.0, moveY, 0.0))) {
+                moveY = 0.0;
+            }
+            Box afterXY = afterX.offset(0.0, moveY, 0.0);
+            if (Math.abs(moveZ) > 1e-6 && !mc.world.isSpaceEmpty(dummy, afterXY.offset(0.0, 0.0, moveZ))) {
+                moveZ = 0.0;
+            }
+            dummy.setPosition(curX + moveX, curY + moveY, curZ + moveZ);
+        }
         dummy.setVelocity(0, 0, 0);
+    }
+
+    private static boolean isBindingPhysicallyDown(MinecraftClient mc, KeyBinding kb) {
+        if (kb == null || mc == null || mc.getWindow() == null) return false;
+        try {
+            InputUtil.Key bound = InputUtil.fromTranslationKey(kb.getBoundKeyTranslationKey());
+            if (bound == null || bound.getCode() < 0) return kb.isPressed();
+            long win = mc.getWindow().getHandle();
+            if (bound.getCategory() == InputUtil.Type.MOUSE) {
+                return GLFW.glfwGetMouseButton(win, bound.getCode()) == GLFW.GLFW_PRESS;
+            }
+            return InputUtil.isKeyPressed(mc.getWindow(), bound.getCode());
+        } catch (Throwable ignored) {
+            return kb.isPressed();
+        }
     }
 
     public void syncCameraRotation(float yaw, float pitch) {
@@ -140,6 +250,6 @@ public final class FreecamModule extends Module {
 
     @Override
     public String getDisplaySuffix() {
-        return String.format(java.util.Locale.ROOT, "%.1fx", flySpeed.getValue());
+        return String.format(Locale.ROOT, "%.1fx", flySpeed.getValue());
     }
 }

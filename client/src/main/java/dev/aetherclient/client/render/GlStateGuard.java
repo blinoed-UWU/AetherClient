@@ -25,6 +25,9 @@ import java.nio.IntBuffer;
 public final class GlStateGuard {
     private static final int TRACKED_UNITS = 4;
 
+    private boolean saved;
+    private boolean framebufferSrgb;
+
     private int drawFbo;
     private int readFbo;
     private int program;
@@ -70,10 +73,19 @@ public final class GlStateGuard {
     private int stencilFail;
     private int stencilPassDepthFail;
     private int stencilPassDepthPass;
+    private int stencilBackMask;
+    private int stencilBackFunc;
+    private int stencilBackRef;
+    private int stencilBackValueMask;
+    private int stencilBackFail;
+    private int stencilBackPassDepthFail;
+    private int stencilBackPassDepthPass;
     private final int[] polygonMode = new int[2];
     private final boolean[] colorMask = new boolean[4];
 
     public void save() {
+        saved = true;
+        framebufferSrgb = GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
         drawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         readFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
@@ -152,6 +164,13 @@ public final class GlStateGuard {
         stencilFail = GL11.glGetInteger(GL11.GL_STENCIL_FAIL);
         stencilPassDepthFail = GL11.glGetInteger(GL11.GL_STENCIL_PASS_DEPTH_FAIL);
         stencilPassDepthPass = GL11.glGetInteger(GL11.GL_STENCIL_PASS_DEPTH_PASS);
+        stencilBackMask = GL11.glGetInteger(GL20.GL_STENCIL_BACK_WRITEMASK);
+        stencilBackFunc = GL11.glGetInteger(GL20.GL_STENCIL_BACK_FUNC);
+        stencilBackRef = GL11.glGetInteger(GL20.GL_STENCIL_BACK_REF);
+        stencilBackValueMask = GL11.glGetInteger(GL20.GL_STENCIL_BACK_VALUE_MASK);
+        stencilBackFail = GL11.glGetInteger(GL20.GL_STENCIL_BACK_FAIL);
+        stencilBackPassDepthFail = GL11.glGetInteger(GL20.GL_STENCIL_BACK_PASS_DEPTH_FAIL);
+        stencilBackPassDepthPass = GL11.glGetInteger(GL20.GL_STENCIL_BACK_PASS_DEPTH_PASS);
     }
 
     public int getSavedDrawFbo() {
@@ -172,12 +191,17 @@ public final class GlStateGuard {
         GL11.glPixelStorei(GL12.GL_UNPACK_SKIP_ROWS, 0);
         GL11.glPixelStorei(GL12.GL_UNPACK_SKIP_PIXELS, 0);
         GL11.glPixelStorei(GL12.GL_UNPACK_ALIGNMENT, 4);
+        GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
         GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
         GL11.glColorMask(true, true, true, true);
         GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_FUNC_ADD);
     }
 
     public void restore() {
+        if (!saved) {
+            return;
+        }
+        saved = false;
         GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFbo);
         GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFbo);
         GL20.glUseProgram(program);
@@ -212,31 +236,63 @@ public final class GlStateGuard {
         }
         GL11.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
         GL11.glColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
-        if (polygonMode[0] != 0) {
+        if (framebufferSrgb) {
+            GL11.glEnable(GL30.GL_FRAMEBUFFER_SRGB);
+        } else {
+            GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
+        }
+        if (polygonMode[0] == GL11.GL_POINT || polygonMode[0] == GL11.GL_LINE || polygonMode[0] == GL11.GL_FILL) {
             GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, polygonMode[0]);
         }
 
-        if (blend) GL11.glEnable(GL11.GL_BLEND); else GL11.glDisable(GL11.GL_BLEND);
+        if (blend) {
+            GL11.glEnable(GL11.GL_BLEND);
+        } else {
+            GL11.glDisable(GL11.GL_BLEND);
+        }
         GL14.glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
         if (blendEqRgb != 0 && blendEqAlpha != 0) {
             GL20.glBlendEquationSeparate(blendEqRgb, blendEqAlpha);
         }
 
-        if (depthTest) GL11.glEnable(GL11.GL_DEPTH_TEST); else GL11.glDisable(GL11.GL_DEPTH_TEST);
+        if (depthTest) {
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
+        } else {
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+        }
         GL11.glDepthMask(depthMask);
-        if (cullFace) GL11.glEnable(GL11.GL_CULL_FACE); else GL11.glDisable(GL11.GL_CULL_FACE);
+        if (cullFace) {
+            GL11.glEnable(GL11.GL_CULL_FACE);
+        } else {
+            GL11.glDisable(GL11.GL_CULL_FACE);
+        }
         if (frontFace != 0) {
             GL11.glFrontFace(frontFace);
         }
-        if (scissorTest) GL11.glEnable(GL11.GL_SCISSOR_TEST); else GL11.glDisable(GL11.GL_SCISSOR_TEST);
+        if (scissorTest) {
+            GL11.glEnable(GL11.GL_SCISSOR_TEST);
+        } else {
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+        }
         GL11.glScissor(scissorBox[0], scissorBox[1], scissorBox[2], scissorBox[3]);
-        if (stencilTest) GL11.glEnable(GL11.GL_STENCIL_TEST); else GL11.glDisable(GL11.GL_STENCIL_TEST);
-        GL11.glStencilMask(stencilMask);
+        if (stencilTest) {
+            GL11.glEnable(GL11.GL_STENCIL_TEST);
+        } else {
+            GL11.glDisable(GL11.GL_STENCIL_TEST);
+        }
+        GL20.glStencilMaskSeparate(GL11.GL_FRONT, stencilMask);
+        GL20.glStencilMaskSeparate(GL11.GL_BACK, stencilBackMask);
         if (stencilFunc != 0) {
-            GL11.glStencilFunc(stencilFunc, stencilRef, stencilValueMask);
+            GL20.glStencilFuncSeparate(GL11.GL_FRONT, stencilFunc, stencilRef, stencilValueMask);
+        }
+        if (stencilBackFunc != 0) {
+            GL20.glStencilFuncSeparate(GL11.GL_BACK, stencilBackFunc, stencilBackRef, stencilBackValueMask);
         }
         if (stencilFail != 0 && stencilPassDepthFail != 0 && stencilPassDepthPass != 0) {
-            GL11.glStencilOp(stencilFail, stencilPassDepthFail, stencilPassDepthPass);
+            GL20.glStencilOpSeparate(GL11.GL_FRONT, stencilFail, stencilPassDepthFail, stencilPassDepthPass);
+        }
+        if (stencilBackFail != 0 && stencilBackPassDepthFail != 0 && stencilBackPassDepthPass != 0) {
+            GL20.glStencilOpSeparate(GL11.GL_BACK, stencilBackFail, stencilBackPassDepthFail, stencilBackPassDepthPass);
         }
     }
 }

@@ -10,11 +10,18 @@ import dev.aetherclient.client.module.setting.ModeSetting;
 import dev.aetherclient.client.module.setting.NumberSetting;
 import dev.aetherclient.client.notify.ToastManager;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.EquippableComponent;
+import net.minecraft.component.type.ItemEnchantmentsComponent;
+import net.minecraft.enchantment.Enchantment;
+import net.minecraft.enchantment.Enchantments;
+import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.network.packet.c2s.play.CloseHandledScreenC2SPacket;
+import net.minecraft.registry.entry.RegistryEntry;
 import net.minecraft.screen.slot.SlotActionType;
 import org.lwjgl.glfw.GLFW;
 
@@ -27,22 +34,66 @@ import java.util.Map;
 
 /**
  * Inventory Arranger ("Раскладка инвентаря").
- * Organizes hotbar and offhand items sequentially on Minecraft's main client tick thread
+ * Organizes hotbar, offhand, and best armor pieces sequentially on Minecraft's main client tick thread
  * (zero off-thread slot race conditions) and supports persistent custom layouts.
  */
 public final class InventoryArrangerModule extends Module {
-    public final KeybindSetting arrangeKey = addSetting(new KeybindSetting("key", "Клавиша раскладки", GLFW.GLFW_KEY_UNKNOWN).withEn("Arrange Key"));
-    public final ModeSetting preset = addSetting(new ModeSetting("preset", "Шаблон", "Анархия PvP",
-            "Анархия PvP", "Кристаллы", "Грифер", "Пользовательский").withEn("Preset"));
-    public final BooleanSetting arrangeOffhand = addSetting(new BooleanSetting("offhand", "Вторая рука (Тотем)", true).withEn("Arrange Offhand"));
-    public final BooleanSetting autoArmor = addSetting(new BooleanSetting("auto_armor", "Надевать лучшую броню", true).withEn("Auto Armor"));
-    public final BooleanSetting cleanTrash = addSetting(new BooleanSetting("clean_trash", "Очищать мусор из хотбара", false).withEn("Clean Trash"));
-    public final NumberSetting slotDelay = addSetting(new NumberSetting("delay", "Задержка кликов (мс)", 20.0, 0.0, 100.0, 10.0).withEn("Click Delay"));
-    public final BooleanSetting playSound = addSetting(new BooleanSetting("sound", "Звуковой эффект", true).withEn("Play Sound"));
-    public final BooleanSetting showToast = addSetting(new BooleanSetting("toast", "Уведомления", true).withEn("Show Toast"));
+    public final KeybindSetting arrangeKey = addSetting(
+            new KeybindSetting("key", "Клавиша раскладки", GLFW.GLFW_KEY_UNKNOWN)
+                    .<KeybindSetting>withEn("Arrange Key")
+                    .<KeybindSetting>withGroup("Основные", "General")
+    );
+    public final ModeSetting preset = addSetting(
+            new ModeSetting("preset", "Шаблон", "Анархия PvP",
+                    "Анархия PvP", "Кристаллы", "Грифер", "Пользовательский")
+                    .withEnOptions("Anarchy PvP", "Crystal", "Griefer", "Custom")
+                    .<ModeSetting>withEn("Preset")
+                    .<ModeSetting>withGroup("Основные", "General")
+                    .<ModeSetting>withDesc("Свой шаблон можно сохранить командой .invsave", "Save your current hotbar as Custom via .invsave")
+    );
+    public final BooleanSetting arrangeOffhand = addSetting(
+            new BooleanSetting("offhand", "Вторая рука (Тотем)", true)
+                    .<BooleanSetting>withEn("Arrange Offhand")
+                    .<BooleanSetting>withGroup("Действия", "Actions")
+    );
+    public final BooleanSetting autoArmor = addSetting(
+            new BooleanSetting("auto_armor", "Надевать лучшую броню", true)
+                    .<BooleanSetting>withEn("Auto Armor")
+                    .<BooleanSetting>withGroup("Действия", "Actions")
+                    .<BooleanSetting>withDesc("Автоматически надевает лучшую броню из инвентаря при раскладке", "Equips the highest-tier armor found in inventory when arranging")
+    );
+    public final BooleanSetting cleanTrash = addSetting(
+            new BooleanSetting("clean_trash", "Очищать мусор из хотбара", false)
+                    .<BooleanSetting>withEn("Clean Trash")
+                    .<BooleanSetting>withGroup("Действия", "Actions")
+    );
+    public final NumberSetting slotDelay = addSetting(
+            new NumberSetting("delay", "Задержка кликов (мс)", 20.0, 0.0, 100.0, 10.0)
+                    .<NumberSetting>withEn("Click Delay")
+                    .<NumberSetting>withGroup("Поведение", "Behavior")
+    );
+    public final BooleanSetting playSound = addSetting(
+            new BooleanSetting("sound", "Звуковой эффект", true)
+                    .<BooleanSetting>withEn("Play Sound")
+                    .<BooleanSetting>withGroup("Поведение", "Behavior")
+    );
+    public final BooleanSetting showToast = addSetting(
+            new BooleanSetting("toast", "Уведомления", true)
+                    .<BooleanSetting>withEn("Show Toast")
+                    .<BooleanSetting>withGroup("Поведение", "Behavior")
+    );
+
+    private static final EquipmentSlot[] ARMOR_SLOTS = {
+            EquipmentSlot.HEAD,
+            EquipmentSlot.CHEST,
+            EquipmentSlot.LEGS,
+            EquipmentSlot.FEET
+    };
+    private static final int[] ARMOR_SCREEN_SLOTS = {5, 6, 7, 8};
 
     private final Map<Integer, Item> customPreset = new HashMap<>();
     private final Deque<Map.Entry<Integer, Item>> pendingSlots = new ArrayDeque<>();
+    private boolean pendingArmorCheck = false;
     private long nextStepAtMs = 0L;
     private int movedInBatch = 0;
 
@@ -59,8 +110,8 @@ public final class InventoryArrangerModule extends Module {
     }
 
     public InventoryArrangerModule() {
-        super("inv_arranger", "Раскладка инвентаря", "По клавише аккуратно раскладывает хотбар и вторую руку по шаблону на главном потоке", Category.UTILITY);
-        setEn("Inventory Arranger", "Sequentially organizes hotbar and offhand items according to saved presets");
+        super("inv_arranger", "Раскладка инвентаря", "По клавише аккуратно раскладывает хотбар, броню и вторую руку по шаблону на главном потоке", Category.UTILITY);
+        setEn("Inventory Arranger", "Sequentially organizes hotbar, armor, and offhand items according to saved presets");
         setEnabled(false);
     }
 
@@ -77,7 +128,8 @@ public final class InventoryArrangerModule extends Module {
 
     public boolean onKey(int key, int action) {
         if (!isEnabled()) return false;
-        if (action == GLFW.GLFW_PRESS && key == arrangeKey.getValue() && key != GLFW.GLFW_KEY_UNKNOWN) {
+        Integer bound = arrangeKey.getValue();
+        if (action == GLFW.GLFW_PRESS && bound != null && key == bound && key != GLFW.GLFW_KEY_UNKNOWN) {
             executeArrange();
             return true;
         }
@@ -99,6 +151,7 @@ public final class InventoryArrangerModule extends Module {
         if (!offhand.isEmpty()) {
             customPreset.put(40, offhand.getItem());
         }
+        preset.setValue("Пользовательский");
         ToastManager.get().push(I18n.tr("Раскладка", "Arranger"),
                 I18n.tr("Текущий шаблон инвентаря сохранён", "Current hotbar layout saved"), 0xFF10B981);
     }
@@ -108,6 +161,7 @@ public final class InventoryArrangerModule extends Module {
         if (mc == null || mc.player == null || mc.interactionManager == null) return;
         pendingSlots.clear();
         movedInBatch = 0;
+        pendingArmorCheck = autoArmor.isEnabled();
         Map<Integer, Item> target = resolveTargetLayout();
         for (Map.Entry<Integer, Item> e : target.entrySet()) {
             pendingSlots.addLast(e);
@@ -118,6 +172,7 @@ public final class InventoryArrangerModule extends Module {
     @Override
     protected void onDisable() {
         pendingSlots.clear();
+        pendingArmorCheck = false;
         movedInBatch = 0;
     }
 
@@ -125,9 +180,10 @@ public final class InventoryArrangerModule extends Module {
     public void onTick(MinecraftClient mc) {
         if (!isEnabled() || mc == null || mc.player == null || mc.interactionManager == null) {
             pendingSlots.clear();
+            pendingArmorCheck = false;
             return;
         }
-        if (pendingSlots.isEmpty()) return;
+        if (pendingSlots.isEmpty() && !pendingArmorCheck) return;
         long now = System.currentTimeMillis();
         if (now < nextStepAtMs) return;
 
@@ -166,6 +222,10 @@ public final class InventoryArrangerModule extends Module {
         nextStepAtMs = now + stepDelay;
 
         if (pendingSlots.isEmpty()) {
+            if (pendingArmorCheck) {
+                pendingArmorCheck = false;
+                equipBestArmor(mc, inv);
+            }
             if (cleanTrash.isEnabled()) {
                 for (int i = 0; i < 9; i++) {
                     ItemStack st = inv.getStack(i);
@@ -191,8 +251,79 @@ public final class InventoryArrangerModule extends Module {
         }
     }
 
+    private void equipBestArmor(MinecraftClient mc, PlayerInventory inv) {
+        if (mc.player == null || mc.interactionManager == null) return;
+        int syncId = mc.player.playerScreenHandler.syncId;
+        for (int idx = 0; idx < ARMOR_SLOTS.length; idx++) {
+            EquipmentSlot targetSlot = ARMOR_SLOTS[idx];
+            int armorScreenSlot = ARMOR_SCREEN_SLOTS[idx];
+            ItemStack equipped = mc.player.getEquippedStack(targetSlot);
+            // Never unequip worn Elytra automatically
+            if (targetSlot == EquipmentSlot.CHEST && equipped.isOf(Items.ELYTRA)) {
+                continue;
+            }
+            int currentScore = scoreArmor(equipped, targetSlot);
+            int bestInvSlot = -1;
+            int bestScore = currentScore;
+
+            for (int i = 0; i < 36; i++) {
+                ItemStack candidate = inv.getStack(i);
+                if (candidate.isEmpty() || candidate.isOf(Items.ELYTRA)) continue;
+                int score = scoreArmor(candidate, targetSlot);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestInvSlot = i;
+                }
+            }
+
+            if (bestInvSlot != -1) {
+                int screenSlot = bestInvSlot < 9 ? 36 + bestInvSlot : bestInvSlot;
+                if (equipped.isEmpty()) {
+                    mc.interactionManager.clickSlot(syncId, screenSlot, 0, SlotActionType.QUICK_MOVE, mc.player);
+                } else {
+                    mc.interactionManager.clickSlot(syncId, screenSlot, 0, SlotActionType.PICKUP, mc.player);
+                    mc.interactionManager.clickSlot(syncId, armorScreenSlot, 0, SlotActionType.PICKUP, mc.player);
+                    mc.interactionManager.clickSlot(syncId, screenSlot, 0, SlotActionType.PICKUP, mc.player);
+                }
+                movedInBatch++;
+            }
+        }
+    }
+
+    private static int scoreArmor(ItemStack stack, EquipmentSlot expectedSlot) {
+        if (stack == null || stack.isEmpty()) return 0;
+        EquippableComponent eq = stack.get(DataComponentTypes.EQUIPPABLE);
+        if (eq == null || eq.slot() != expectedSlot) return 0;
+
+        String key = stack.getItem().getTranslationKey();
+        int base;
+        if (key.contains("netherite")) base = 60;
+        else if (key.contains("diamond")) base = 50;
+        else if (key.contains("iron")) base = 35;
+        else if (key.contains("turtle")) base = 30;
+        else if (key.contains("chainmail")) base = 25;
+        else if (key.contains("golden")) base = 20;
+        else if (key.contains("leather")) base = 12;
+        else base = 10;
+
+        try {
+            ItemEnchantmentsComponent ench = stack.get(DataComponentTypes.ENCHANTMENTS);
+            if (ench != null && !ench.isEmpty()) {
+                for (RegistryEntry<Enchantment> entry : ench.getEnchantments()) {
+                    int lvl = ench.getLevel(entry);
+                    if (entry.matchesKey(Enchantments.PROTECTION)) {
+                        base += lvl * 4;
+                    } else if (entry.matchesKey(Enchantments.UNBREAKING) || entry.matchesKey(Enchantments.MENDING)) {
+                        base += lvl;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return base;
+    }
+
     private int findItemSlot(PlayerInventory inv, Item desired, int excludeSlot) {
-        // Prefer main inventory (9..35) first so already-placed hotbar items aren't disturbed
         for (int i = 9; i < 36; i++) {
             ItemStack st = inv.getStack(i);
             if (!st.isEmpty() && st.getItem() == desired) {

@@ -31,6 +31,18 @@ public final class FriendsManager {
         return instance;
     }
 
+    /**
+     * Releases the static singleton and in-memory set on client unload without erasing friends.json on disk.
+     */
+    public static synchronized void resetInstance() {
+        if (instance != null) {
+            synchronized (instance) {
+                instance.friends.clear();
+            }
+            instance = null;
+        }
+    }
+
     public synchronized boolean isFriend(String name) {
         if (name == null || name.trim().isEmpty()) return false;
         return friends.contains(name.trim());

@@ -608,21 +608,11 @@ public final class AetherBridge {
         customSkyBottomColor = bottomColor;
     }
 
-    public static void setCustomSkyColor(int color) {
-        customSkyActive = color != 0;
-        customSkyTopColor = color;
-        customSkyBottomColor = color;
-    }
-
     public static int getCustomSkyTopColor(int original) {
         return customSkyActive ? customSkyTopColor : original;
     }
 
     public static int getCustomSkyBottomColor(int original) {
         return customSkyActive ? customSkyBottomColor : original;
-    }
-
-    public static int getCustomSkyColor(int original) {
-        return getCustomSkyTopColor(original);
     }
 }

@@ -5,23 +5,63 @@ import dev.aetherclient.client.i18n.I18n;
 import dev.aetherclient.client.module.Category;
 import dev.aetherclient.client.module.Module;
 import dev.aetherclient.client.module.setting.BooleanSetting;
+import dev.aetherclient.client.module.setting.ModeSetting;
 import dev.aetherclient.client.notify.ToastManager;
 import net.minecraft.client.MinecraftClient;
 
+import java.awt.Desktop;
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Enhances Minecraft F2 screenshots with crisp toast confirmation, camera shutter sound,
- * and automatic clipboard copy of the newest PNG image or path.
+ * non-blocking Linux X11/Wayland clipboard copy, and optional screenshots folder open.
  */
 public final class ScreenshotProModule extends Module {
-    public final BooleanSetting autoCopyClipboard = addSetting(new BooleanSetting("auto_copy", "Копировать в буфер", true).withEn("Copy to Clipboard"));
-    public final BooleanSetting toastNotify = addSetting(new BooleanSetting("toast", "Уведомление о снимке", true).withEn("Toast Notification"));
-    public final BooleanSetting shutterSound = addSetting(new BooleanSetting("shutter", "Звук затвора", true).withEn("Shutter Sound"));
-    public final BooleanSetting cleanCapture = addSetting(new BooleanSetting("clean", "Скрывать оверлей на кадр", false).withEn("Hide Overlay on Capture"));
+    public final BooleanSetting autoCopyClipboard = addSetting(
+            new BooleanSetting("auto_copy", "Копировать в буфер", true)
+                    .<BooleanSetting>withEn("Copy to Clipboard")
+                    .<BooleanSetting>withGroup("Буфер обмена", "Clipboard")
+    );
+    public final ModeSetting copyMode = addSetting(
+            new ModeSetting("copy_mode", "Что копировать", "Изображение",
+                    "Изображение", "Путь к файлу", "Имя файла")
+                    .withEnOptions("PNG Image", "File Path", "File Name")
+                    .<ModeSetting>withEn("Copy Mode")
+                    .<ModeSetting>withGroup("Буфер обмена", "Clipboard")
+                    .visibleIf(autoCopyClipboard::isEnabled)
+    );
+    public final BooleanSetting toastNotify = addSetting(
+            new BooleanSetting("toast", "Уведомление о снимке", true)
+                    .<BooleanSetting>withEn("Toast Notification")
+                    .<BooleanSetting>withGroup("Оповещение", "Feedback")
+    );
+    public final BooleanSetting toastPreview = addSetting(
+            new BooleanSetting("toast_preview", "Показывать размер файла", true)
+                    .<BooleanSetting>withEn("Show File Size")
+                    .<BooleanSetting>withGroup("Оповещение", "Feedback")
+                    .visibleIf(toastNotify::isEnabled)
+    );
+    public final BooleanSetting shutterSound = addSetting(
+            new BooleanSetting("shutter", "Звук затвора", true)
+                    .<BooleanSetting>withEn("Shutter Sound")
+                    .<BooleanSetting>withGroup("Оповещение", "Feedback")
+    );
+    public final BooleanSetting cleanCapture = addSetting(
+            new BooleanSetting("clean", "Скрывать оверлей на кадр", false)
+                    .<BooleanSetting>withEn("Hide Overlay on Capture")
+                    .<BooleanSetting>withGroup("Захват", "Capture")
+    );
+    public final BooleanSetting autoOpenFolder = addSetting(
+            new BooleanSetting("auto_open_folder", "Открывать папку снимков", false)
+                    .<BooleanSetting>withEn("Auto Open Folder")
+                    .<BooleanSetting>withGroup("Захват", "Capture")
+    );
 
     private long suppressOverlayUntilMs = 0L;
 
@@ -52,9 +92,19 @@ public final class ScreenshotProModule extends Module {
             }
             Path latest = findLatestScreenshot(screenshotsDir);
             String label = latest != null ? latest.getFileName().toString() : "screenshot.png";
+            if (toastPreview.isEnabled() && latest != null) {
+                try {
+                    long kb = Math.max(1L, Files.size(latest) / 1024L);
+                    label = label + " (" + kb + " KB)";
+                } catch (Throwable ignored) {
+                }
+            }
             boolean copied = false;
             if (autoCopyClipboard.isEnabled() && latest != null) {
-                copied = copyImageOrPathToClipboard(latest);
+                copied = copyToClipboard(latest, copyMode.getValue());
+            }
+            if (autoOpenFolder.isEnabled() && screenshotsDir != null && Files.isDirectory(screenshotsDir)) {
+                openFolderQuietly(screenshotsDir);
             }
             if (toastNotify.isEnabled()) {
                 String msg = copied
@@ -69,7 +119,7 @@ public final class ScreenshotProModule extends Module {
         if (dir == null || !Files.isDirectory(dir)) return null;
         try (var stream = Files.list(dir)) {
             return stream
-                    .filter(p -> p.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".png"))
+                    .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".png"))
                     .max(Comparator.comparingLong(p -> {
                         try {
                             return Files.getLastModifiedTime(p).toMillis();
@@ -83,30 +133,71 @@ public final class ScreenshotProModule extends Module {
         }
     }
 
-    private static boolean copyImageOrPathToClipboard(Path pngPath) {
-        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+    private static boolean copyToClipboard(Path pngPath, String mode) {
+        if ("Имя файла".equals(mode)) {
+            return setTextClipboard(pngPath.getFileName().toString());
+        }
+        if ("Путь к файлу".equals(mode)) {
+            return setTextClipboard(pngPath.toAbsolutePath().toString());
+        }
+
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (os.contains("linux")) {
+            String wayland = System.getenv("WAYLAND_DISPLAY");
+            boolean isWayland = wayland != null && !wayland.isBlank();
             try {
-                String wayland = System.getenv("WAYLAND_DISPLAY");
-                ProcessBuilder pb = (wayland != null && !wayland.isBlank())
+                ProcessBuilder pb = isWayland
                         ? new ProcessBuilder("wl-copy", "--type", "image/png")
                         : new ProcessBuilder("xclip", "-selection", "clipboard", "-t", "image/png", "-i", pngPath.toString());
-                if (wayland != null && !wayland.isBlank()) {
+                if (isWayland) {
                     pb.redirectInput(pngPath.toFile());
+                } else {
+                    File devNull = new File("/dev/null");
+                    if (devNull.exists()) {
+                        pb.redirectInput(ProcessBuilder.Redirect.from(devNull));
+                    }
                 }
+                pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+                pb.redirectError(ProcessBuilder.Redirect.DISCARD);
                 Process proc = pb.start();
-                if (proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) && proc.exitValue() == 0) {
+                // On X11, xclip stays alive serving the selection; if it hasn't failed within 180ms,
+                // it successfully owns the PNG clipboard and must NOT be overwritten with a text path.
+                boolean exited = proc.waitFor(180, TimeUnit.MILLISECONDS);
+                if (!exited || proc.exitValue() == 0) {
                     return true;
                 }
-            } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {
+            }
         }
+        return setTextClipboard(pngPath.toAbsolutePath().toString());
+    }
+
+    private static boolean setTextClipboard(String text) {
         try {
             MinecraftClient mc = MinecraftClient.getInstance();
             if (mc != null && mc.keyboard != null) {
-                mc.execute(() -> mc.keyboard.setClipboard(pngPath.toAbsolutePath().toString()));
+                mc.execute(() -> mc.keyboard.setClipboard(text));
                 return true;
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        }
         return false;
+    }
+
+    private static void openFolderQuietly(Path dir) {
+        try {
+            String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+            if (os.contains("linux")) {
+                new ProcessBuilder("xdg-open", dir.toAbsolutePath().toString())
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
+                return;
+            }
+            if (Desktop.isDesktopSupported()) {
+                Desktop.getDesktop().open(dir.toFile());
+            }
+        } catch (Throwable ignored) {
+        }
     }
 }

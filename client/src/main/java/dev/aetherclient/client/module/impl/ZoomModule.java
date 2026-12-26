@@ -14,17 +14,51 @@ import org.lwjgl.glfw.GLFW;
  * scroll-wheel zoom adjustment, middle-click reset, and soft mouse damping.
  */
 public final class ZoomModule extends Module {
-    public final NumberSetting targetFov = addSetting(new NumberSetting("target_fov", "FOV приближения", 24.0, 5.0, 65.0, 1.0).withEn("Zoom FOV"));
-    public final NumberSetting smoothness = addSetting(new NumberSetting("smoothness", "Плавность перехода", 14.0, 4.0, 30.0, 1.0).withEn("Smoothness"));
-    public final ModeSetting zoomMode = addSetting(new ModeSetting("mode", "Режим активации", "Удержание", "Удержание", "Переключатель").withEn("Activation Mode"));
-    public final BooleanSetting smoothScrollZoom = addSetting(new BooleanSetting("scroll_zoom", "Регулировка колесиком", true).withEn("Mouse Wheel Zoom"));
-    public final NumberSetting scrollSpeed = addSetting(new NumberSetting("scroll_spd", "Скорость колесика", 4.0, 1.0, 10.0, 0.5).withEn("Scroll Speed"));
-    public final BooleanSetting mouseSensitivityReduction = addSetting(new BooleanSetting("sens_reduct", "Снижение чувств. мыши", true).withEn("Reduce Mouse Sensitivity"));
+    public final NumberSetting targetFov = addSetting(
+            new NumberSetting("target_fov", "FOV приближения", 24.0, 5.0, 65.0, 1.0)
+                    .<NumberSetting>withEn("Zoom FOV")
+                    .<NumberSetting>withGroup("Камера", "Camera")
+    );
+    public final NumberSetting smoothness = addSetting(
+            new NumberSetting("smoothness", "Плавность перехода", 14.0, 4.0, 30.0, 1.0)
+                    .<NumberSetting>withEn("Smoothness")
+                    .<NumberSetting>withGroup("Камера", "Camera")
+    );
+    public final ModeSetting zoomMode = addSetting(
+            new ModeSetting("mode", "Режим активации", "Удержание",
+                    "Удержание", "Переключатель")
+                    .withEnOptions("Hold", "Toggle")
+                    .<ModeSetting>withEn("Activation Mode")
+                    .<ModeSetting>withGroup("Управление", "Controls")
+    );
+    public final BooleanSetting smoothScrollZoom = addSetting(
+            new BooleanSetting("scroll_zoom", "Регулировка колесиком", true)
+                    .<BooleanSetting>withEn("Mouse Wheel Zoom")
+                    .<BooleanSetting>withGroup("Управление", "Controls")
+                    .<BooleanSetting>withDesc("Колесо меняет кратность зума; СКМ сбрасывает обратно", "Scroll wheel adjusts zoom FOV; middle-click resets to default")
+    );
+    public final NumberSetting scrollSpeed = addSetting(
+            new NumberSetting("scroll_spd", "Скорость колесика", 4.0, 1.0, 10.0, 0.5)
+                    .<NumberSetting>withEn("Scroll Speed")
+                    .<NumberSetting>withGroup("Управление", "Controls")
+                    .visibleIf(smoothScrollZoom::isEnabled)
+    );
+    public final BooleanSetting mouseSensitivityReduction = addSetting(
+            new BooleanSetting("sens_reduct", "Снижение чувств. мыши", true)
+                    .<BooleanSetting>withEn("Reduce Mouse Sensitivity")
+                    .<BooleanSetting>withGroup("Управление", "Controls")
+    );
     public final NumberSetting sensitivityRatio = addSetting(
             new NumberSetting("sens_ratio", "Множитель чувств.", 0.45, 0.1, 1.0, 0.05)
-                    .<NumberSetting>withEn("Sensitivity Multiplier").visibleIf(mouseSensitivityReduction::isEnabled)
+                    .<NumberSetting>withEn("Sensitivity Multiplier")
+                    .<NumberSetting>withGroup("Управление", "Controls")
+                    .visibleIf(mouseSensitivityReduction::isEnabled)
     );
-    public final BooleanSetting vignette = addSetting(new BooleanSetting("vignette", "Кино-виньетка при зуме", true).withEn("Cinematic Vignette"));
+    public final BooleanSetting vignette = addSetting(
+            new BooleanSetting("vignette", "Кино-виньетка при зуме", true)
+                    .<BooleanSetting>withEn("Cinematic Vignette")
+                    .<BooleanSetting>withGroup("Камера", "Camera")
+    );
 
     private float zoomBlend = 0f;
     private double dynamicTargetFov = -1.0;

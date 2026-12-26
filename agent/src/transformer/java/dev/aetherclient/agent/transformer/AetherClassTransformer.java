@@ -657,7 +657,7 @@ public final class AetherClassTransformer implements ClassFileTransformer {
 
         @Override
         protected void onMethodExit(int opcode) {
-            if (opcode == RETURN) {
+            if (opcode == RETURN || opcode == ATHROW) {
                 mv.visitVarInsn(ILOAD, stateLocal);
                 mv.visitInsn(ICONST_2);
                 Label skip = new Label();
@@ -727,7 +727,7 @@ public final class AetherClassTransformer implements ClassFileTransformer {
 
         @Override
         protected void onMethodExit(int opcode) {
-            if (opcode == RETURN) {
+            if (opcode == RETURN || opcode == ATHROW) {
                 mv.visitVarInsn(ILOAD, pushedLocal);
                 Label skip = new Label();
                 mv.visitJumpInsn(IFEQ, skip);

@@ -63,6 +63,12 @@ public final class KawaseBlur {
             }
             """;
 
+    private static final int LEVELS = 6;
+    private static final float MIN_RADIUS = 0.1f;
+    private static final float MAX_RADIUS = 24.0f;
+    private static final float MAX_SAFE_OFFSET = 1.85f;
+    private static final float MIN_OFFSET = 0.30f;
+
     private boolean initialized = false;
     private int downProgram;
     private int upProgram;
@@ -77,15 +83,19 @@ public final class KawaseBlur {
     private int width = -1;
     private int height = -1;
 
-    private final int[] fbos = new int[4];
-    private final int[] textures = new int[4];
-    private final int[] widths = new int[4];
-    private final int[] heights = new int[4];
+    private final int[] fbos = new int[LEVELS];
+    private final int[] textures = new int[LEVELS];
+    private final int[] widths = new int[LEVELS];
+    private final int[] heights = new int[LEVELS];
 
     private boolean resizePending = true;
+    private int lastPassDepth = 0;
+    private float lastOffset = 0f;
 
     public void init() {
-        if (initialized) return;
+        if (initialized) {
+            return;
+        }
         downProgram = compileProgram(VERT_SRC, DOWN_FRAG_SRC);
         upProgram = compileProgram(VERT_SRC, UP_FRAG_SRC);
 
@@ -93,6 +103,18 @@ public final class KawaseBlur {
         downOffsetLoc = GL20.glGetUniformLocation(downProgram, "uOffset");
         upHalfPixelLoc = GL20.glGetUniformLocation(upProgram, "uHalfPixel");
         upOffsetLoc = GL20.glGetUniformLocation(upProgram, "uOffset");
+
+        int downTexLoc = GL20.glGetUniformLocation(downProgram, "uTexture");
+        if (downTexLoc >= 0) {
+            GL20.glUseProgram(downProgram);
+            GL20.glUniform1i(downTexLoc, 0);
+        }
+        int upTexLoc = GL20.glGetUniformLocation(upProgram, "uTexture");
+        if (upTexLoc >= 0) {
+            GL20.glUseProgram(upProgram);
+            GL20.glUniform1i(upTexLoc, 0);
+        }
+        GL20.glUseProgram(0);
 
         float[] quad = {
                 -1f, -1f, 0f, 0f,
@@ -117,13 +139,19 @@ public final class KawaseBlur {
     }
 
     public boolean renderBlur(int sourceFbo, int fbWidth, int fbHeight, float radius) {
-        if (fbWidth <= 0 || fbHeight <= 0) return false;
-        if (sourceFbo < 0) return false;
+        if (fbWidth <= 0 || fbHeight <= 0) {
+            return false;
+        }
+        if (sourceFbo < 0) {
+            return false;
+        }
         init();
         resizePending = false;
         if (fbWidth != width || fbHeight != height || fbos[0] == 0) {
             allocateBuffers(fbWidth, fbHeight);
-            if (fbos[0] == 0) return false; // allocation failed
+            if (fbos[0] == 0) {
+                return false; // allocation failed
+            }
             resizePending = true;
         }
 
@@ -144,14 +172,31 @@ public final class KawaseBlur {
         );
         checkGLError("blit");
 
+        // Dynamically select pyramid depth (1..5) and continuous artifact-free offset across radius 0..18+
+        int maxDepth = resolveMaxUsableDepth();
+        float clampedRadius = Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, radius));
+        float targetSpread = 1.8f * (float) Math.pow(clampedRadius, 1.38);
+
+        int depth = maxDepth;
+        for (int d = 1; d <= maxDepth; d++) {
+            float levelFactor = (float) ((1 << (d + 1)) - 2);
+            if (targetSpread <= (MAX_SAFE_OFFSET + 0.5f) * levelFactor) {
+                depth = d;
+                break;
+            }
+        }
+        float levelFactor = (float) ((1 << (depth + 1)) - 2);
+        float offset = Math.max(MIN_OFFSET, Math.min(2.60f, targetSpread / levelFactor - 0.5f));
+        lastPassDepth = depth;
+        lastOffset = offset;
+
         GL30.glBindVertexArray(quadVao);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
-        float offset = Math.max(0.6f, Math.min(4.0f, radius));
 
-        // Downsample 0 -> 1 -> 2 -> 3
+        // Downsample 0 -> 1 -> ... -> depth
         GL20.glUseProgram(downProgram);
         GL20.glUniform1f(downOffsetLoc, offset);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < depth; i++) {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fbos[i + 1]);
             GL11.glViewport(0, 0, widths[i + 1], heights[i + 1]);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, textures[i]);
@@ -160,10 +205,10 @@ public final class KawaseBlur {
             checkGLError("downsample-" + i);
         }
 
-        // Upsample 3 -> 2 -> 1
+        // Upsample depth -> depth - 1 -> ... -> 0 (outputs at crisp 1/2 resolution)
         GL20.glUseProgram(upProgram);
         GL20.glUniform1f(upOffsetLoc, offset);
-        for (int i = 3; i >= 2; i--) {
+        for (int i = depth; i >= 1; i--) {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fbos[i - 1]);
             GL11.glViewport(0, 0, widths[i - 1], heights[i - 1]);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, textures[i]);
@@ -178,6 +223,18 @@ public final class KawaseBlur {
         return resizePending;
     }
 
+    private int resolveMaxUsableDepth() {
+        int maxDepth = 1;
+        for (int d = 1; d < LEVELS; d++) {
+            if (widths[d] >= 2 && heights[d] >= 2) {
+                maxDepth = d;
+            } else {
+                break;
+            }
+        }
+        return maxDepth;
+    }
+
     /**
      * glGetError is a CPU/GPU sync point; keep it off the hot path unless
      * explicitly enabled while debugging the blur pipeline.
@@ -185,7 +242,9 @@ public final class KawaseBlur {
     public static boolean DEBUG_ERROR_CHECKS = false;
 
     private static void checkGLError(String stage) {
-        if (!DEBUG_ERROR_CHECKS) return;
+        if (!DEBUG_ERROR_CHECKS) {
+            return;
+        }
         int err = GL11.glGetError();
         if (err != GL11.GL_NO_ERROR) {
             String msg = "OpenGL error at " + stage + ": 0x" + Integer.toHexString(err);
@@ -194,15 +253,39 @@ public final class KawaseBlur {
     }
 
     public int getOutputTexture() {
-        return textures[1];
+        return textures[0];
     }
 
     public int getOutputWidth() {
-        return widths[1];
+        return widths[0];
     }
 
     public int getOutputHeight() {
-        return heights[1];
+        return heights[0];
+    }
+
+    public boolean hasAllocatedBuffers() {
+        return fbos[0] != 0;
+    }
+
+    public int getLastPassDepth() {
+        return lastPassDepth;
+    }
+
+    public float getLastOffset() {
+        return lastOffset;
+    }
+
+    /**
+     * Releases framebuffer and texture VRAM while keeping compiled shaders alive
+     * so re-enabling blur later avoids a shader compilation hitch.
+     */
+    public void releaseBuffers() {
+        deleteBuffers();
+        width = -1;
+        height = -1;
+        lastPassDepth = 0;
+        lastOffset = 0f;
     }
 
     private void allocateBuffers(int fbWidth, int fbHeight) {
@@ -212,7 +295,7 @@ public final class KawaseBlur {
         int w = Math.max(1, fbWidth / 2);
         int h = Math.max(1, fbHeight / 2);
 
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < LEVELS; i++) {
             widths[i] = w;
             heights[i] = h;
             textures[i] = GL11.glGenTextures();
@@ -241,7 +324,7 @@ public final class KawaseBlur {
     }
 
     private void deleteBuffers() {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < LEVELS; i++) {
             if (fbos[i] != 0) {
                 GL30.glDeleteFramebuffers(fbos[i]);
                 fbos[i] = 0;
@@ -250,11 +333,13 @@ public final class KawaseBlur {
                 GL11.glDeleteTextures(textures[i]);
                 textures[i] = 0;
             }
+            widths[i] = 0;
+            heights[i] = 0;
         }
     }
 
     public void destroy() {
-        deleteBuffers();
+        releaseBuffers();
         if (quadVbo != 0) {
             GL15.glDeleteBuffers(quadVbo);
             quadVbo = 0;

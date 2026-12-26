@@ -4,20 +4,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.aetherclient.launcher.core.bootstrap.LoaderBootstrapper
+import dev.aetherclient.launcher.core.diagnostics.DiagnosticsService
+import dev.aetherclient.launcher.core.i18n.LauncherStrings
 import dev.aetherclient.launcher.core.inject.JvmInjector
+import dev.aetherclient.launcher.core.io.ClipboardUtils
 import dev.aetherclient.launcher.core.launch.InstanceManager
 import dev.aetherclient.launcher.core.model.BootstrapState
 import dev.aetherclient.launcher.core.model.ClientProfileItem
 import dev.aetherclient.launcher.core.model.DiagnosticCheckItem
+import dev.aetherclient.launcher.core.model.DiagnosticQuickFix
 import dev.aetherclient.launcher.core.model.GameInstanceInfo
 import dev.aetherclient.launcher.core.model.InjectState
+import dev.aetherclient.launcher.core.model.InstanceModItem
 import dev.aetherclient.launcher.core.model.JvmProcessInfo
 import dev.aetherclient.launcher.core.model.LaunchState
 import dev.aetherclient.launcher.core.model.LoaderSettings
-import dev.aetherclient.launcher.core.platform.HashUtils
+import dev.aetherclient.launcher.core.model.LogEntry
+import dev.aetherclient.launcher.core.model.LogLevel
+import dev.aetherclient.launcher.core.model.PostActionBehavior
+import dev.aetherclient.launcher.core.model.ProfileTemplate
 import dev.aetherclient.launcher.core.platform.LauncherPaths
-import dev.aetherclient.launcher.core.platform.OsType
 import dev.aetherclient.launcher.core.platform.PlatformInfo
+import dev.aetherclient.launcher.core.profiles.ProfileRepository
 import dev.aetherclient.launcher.core.storage.LauncherStateStore
 import dev.aetherclient.launcher.core.update.UpdateInfo
 import dev.aetherclient.launcher.core.update.UpdateManager
@@ -31,28 +39,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import java.awt.Toolkit
-import java.awt.datatransfer.DataFlavor
-import java.awt.datatransfer.StringSelection
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.nio.file.StandardCopyOption
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Base64
-import java.util.zip.GZIPInputStream
-import java.util.zip.GZIPOutputStream
 
 enum class LoaderScreen {
     BOOTSTRAP,
@@ -71,109 +60,173 @@ class LauncherController(
     autoStart: Boolean = true,
     initialSettings: LoaderSettings = LauncherStateStore.load()
 ) {
-    private val json = Json {
-        prettyPrint = true
-        ignoreUnknownKeys = true
+    companion object {
+        private const val RADAR_ACTIVE_INTERVAL_MS = 1800L
+        private const val RADAR_BACKGROUND_INTERVAL_MS = 10_000L
+        private const val MAX_PRE_AGENT_PROBES = 5
+        private const val LAUNCH_STARTED_TIMEOUT_MS = 30_000L
     }
-    private val dateFmt = DateTimeFormatter.ofPattern("dd.MM HH:mm").withZone(ZoneId.systemDefault())
 
-    private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        val msg = "${throwable::class.simpleName}: ${throwable.message ?: "unknown error"}"
+        System.err.println("[AetherLauncher] Uncaught coroutine error: $msg")
+        JvmInjector.recordEvent(LogLevel.ERROR, "Coroutine error: $msg", "Launcher")
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + exceptionHandler)
     private var refreshJob: Job? = null
     private var radarJob: Job? = null
+    private var settingsSaveJob: Job? = null
+    private var autoInjectDelayJob: Job? = null
     private var lastInjectAttemptMs = 0L
+    private var launchStartedAtMs = 0L
+    private var launchStartedInstance: GameInstanceInfo? = null
     private var autoInjectedPids = mutableSetOf<String>()
     private val preAgentSyncPids = mutableSetOf<String>()
+    private val preAgentProbeCounts = mutableMapOf<String, Int>()
     private var userPickedMode = false
+    @Volatile
+    private var windowBackgrounded = false
+
+    val hostTotalRamMb: Long = PlatformInfo.totalSystemMemoryMb()
 
     var settings by mutableStateOf(initialSettings)
-        private set
+        internal set
 
     var currentScreen by mutableStateOf(if (autoStart) LoaderScreen.BOOTSTRAP else LoaderScreen.PLAY)
-        private set
+        internal set
 
-    var bootstrapState by mutableStateOf(BootstrapState("Запуск", "Подготовка AetherLauncher...", 0.08f))
-        private set
+    var lastNavWasKeyboard by mutableStateOf(false)
+        internal set
+
+    var bootstrapState by mutableStateOf(
+        BootstrapState(
+            stepTitle = LauncherStrings.tr(initialSettings.language, "Запуск", "Starting"),
+            stepDetail = LauncherStrings.tr(initialSettings.language, "Подготовка AetherLauncher...", "Preparing AetherLauncher..."),
+            progress = 0.08f
+        )
+    )
+        internal set
 
     var attachReady by mutableStateOf(false)
-        private set
+        internal set
 
     var payloadPath by mutableStateOf<Path>(LauncherPaths.payloadsDir.resolve("aether-agent.jar"))
-        private set
+        internal set
 
     var payloadExists by mutableStateOf(false)
-        private set
+        internal set
 
     var payloadShaShort by mutableStateOf("—")
-        private set
+        internal set
 
     var payloadSizeLabel by mutableStateOf("—")
-        private set
+        internal set
 
     var processes by mutableStateOf<List<JvmProcessInfo>>(emptyList())
-        private set
+        internal set
 
     var selectedPid by mutableStateOf<String?>(null)
-        private set
+        internal set
 
     var instances by mutableStateOf<List<GameInstanceInfo>>(emptyList())
-        private set
+        internal set
 
     var actionMode by mutableStateOf(HomeActionMode.LAUNCH)
-        private set
+        internal set
 
     var injectState by mutableStateOf<InjectState>(InjectState.Idle)
-        private set
+        internal set
 
     var launchState by mutableStateOf<LaunchState>(LaunchState.Idle)
-        private set
+        internal set
+
+    var sessionStartedAtMs by mutableStateOf<Long?>(null)
+        internal set
+
+    var isRefreshing by mutableStateOf(false)
+        internal set
+
+    var instanceMods by mutableStateOf<List<InstanceModItem>>(emptyList())
+        internal set
+
+    var isLoadingMods by mutableStateOf(false)
+        internal set
 
     var profiles by mutableStateOf<List<ClientProfileItem>>(emptyList())
-        private set
+        internal set
 
     var activeProfileName by mutableStateOf("client")
-        private set
+        internal set
 
     var friends by mutableStateOf<List<String>>(emptyList())
-        private set
+        internal set
 
     var profileBanner by mutableStateOf<String?>(null)
-        private set
+        internal set
+
+    var friendBanner by mutableStateOf<String?>(null)
+        internal set
 
     var diagnosticChecks by mutableStateOf<List<DiagnosticCheckItem>>(emptyList())
-        private set
+        internal set
 
     var diagnosticBanner by mutableStateOf<String?>(null)
-        private set
+        internal set
+
+    var liveLogs by mutableStateOf<List<LogEntry>>(emptyList())
+        internal set
+
+    var logSourcePath by mutableStateOf<String?>(null)
+        internal set
+
+    var logHeuristicHintRu by mutableStateOf<String?>(null)
+        internal set
+
+    var logHeuristicHintEn by mutableStateOf<String?>(null)
+        internal set
 
     var configResetBanner by mutableStateOf<String?>(null)
-        private set
+        internal set
 
     var updateInfo by mutableStateOf<UpdateInfo?>(null)
-        private set
+        internal set
+
+    var hasUnreadUpdate by mutableStateOf(false)
+        internal set
 
     var isCheckingUpdate by mutableStateOf(false)
-        private set
+        internal set
 
     var isDownloadingUpdate by mutableStateOf(false)
-        private set
+        internal set
 
     var updateProgress by mutableStateOf(0f)
-        private set
+        internal set
+
+    var updateDownloadedBytes by mutableStateOf(0L)
+        internal set
+
+    var updateTotalBytes by mutableStateOf(-1L)
+        internal set
 
     var updateBanner by mutableStateOf<String?>(null)
-        private set
+        internal set
 
     var traceCleanBanner by mutableStateOf<String?>(null)
-        private set
+        internal set
 
-    var minimizeRequested by mutableStateOf(false)
+    var postActionRequest by mutableStateOf<PostActionBehavior?>(null)
+
+    val isEnglish: Boolean
+        get() = LauncherStrings.isEnglish(settings.language)
 
     val selectedProcess: JvmProcessInfo?
         get() = processes.firstOrNull { it.pid == selectedPid } ?: processes.firstOrNull()
 
     val selectedInstance: GameInstanceInfo?
         get() = instances.firstOrNull { it.id == settings.selectedInstanceId }
+            ?: instances.firstOrNull { it.folderName == settings.selectedInstanceId }
+            ?: instances.firstOrNull { it.isCompatible && it.canDirectLaunch }
             ?: instances.firstOrNull { it.isCompatible }
             ?: instances.firstOrNull()
 
@@ -185,54 +238,91 @@ class LauncherController(
 
     fun startBootstrap() {
         currentScreen = LoaderScreen.BOOTSTRAP
+        val isEn = isEnglish
+        bootstrapState = BootstrapState(
+            stepTitle = LauncherStrings.tr(isEn, "Запуск", "Starting"),
+            stepDetail = LauncherStrings.tr(isEn, "Подготовка AetherLauncher...", "Preparing AetherLauncher..."),
+            progress = 0.08f
+        )
         scope.launch {
-            runCatching {
-                val res = LoaderBootstrapper.runBootstrap(settings.customAgentPath) { step ->
+            val outcome = runCatching {
+                val res = LoaderBootstrapper.runBootstrap(settings.customAgentPath, isEn) { step ->
                     scope.launch { bootstrapState = step }
                 }
                 attachReady = res.attachReady
                 payloadPath = res.payloadPath
                 payloadExists = res.payloadExists
-                instances = InstanceManager.discoverInstances()
+                payloadShaShort = res.payloadShaShort
+                payloadSizeLabel = res.payloadSizeLabel
+                instances = InstanceManager.discoverInstances(settings.customInstancesDir)
                 refreshProcessesNow()
                 refreshProfilesAndFriends()
                 refreshDiagnostics()
-            }.onFailure { err ->
-                bootstrapState = BootstrapState(
-                    "Ошибка",
-                    err.message ?: "Не удалось завершить подготовку",
-                    1f
-                )
             }
-            currentScreen = LoaderScreen.PLAY
-            startProcessRadar()
+            outcome.fold(
+                onSuccess = {
+                    currentScreen = LoaderScreen.PLAY
+                    startProcessRadar()
+                    if (settings.autoCheckUpdates) {
+                        checkForUpdates(silent = true)
+                    }
+                },
+                onFailure = { err ->
+                    val detail = err.message ?: LauncherStrings.tr(
+                        isEn,
+                        "Не удалось завершить подготовку",
+                        "Could not complete initialization"
+                    )
+                    JvmInjector.recordEvent(LogLevel.ERROR, "Bootstrap error: $detail", "Bootstrap")
+                    bootstrapState = BootstrapState(
+                        stepTitle = LauncherStrings.tr(isEn, "Ошибка запуска", "Startup Error"),
+                        stepDetail = detail,
+                        progress = 1f,
+                        errorMessage = detail
+                    )
+                }
+            )
         }
     }
 
-    fun navigateTo(screen: LoaderScreen) {
+    fun continuePastBootstrapError() {
+        currentScreen = LoaderScreen.PLAY
+        startProcessRadar()
+    }
+
+    fun setWindowBackgrounded(backgrounded: Boolean) {
+        windowBackgrounded = backgrounded
+    }
+
+    fun navigateTo(screen: LoaderScreen, fromKeyboard: Boolean = false) {
+        lastNavWasKeyboard = fromKeyboard
         currentScreen = screen
         when (screen) {
             LoaderScreen.PLAY -> refreshProcessesNow()
             LoaderScreen.PROFILES -> refreshProfilesAndFriends()
-            LoaderScreen.DIAGNOSTICS -> refreshDiagnostics()
+            LoaderScreen.DIAGNOSTICS -> {
+                refreshDiagnostics()
+                refreshLogsNow()
+            }
+            LoaderScreen.SETTINGS -> {
+                hasUnreadUpdate = false
+            }
             else -> Unit
         }
-    }
-
-    fun openSettings() {
-        navigateTo(LoaderScreen.SETTINGS)
-    }
-
-    fun backToHome() {
-        navigateTo(LoaderScreen.PLAY)
     }
 
     private fun startProcessRadar() {
         radarJob?.cancel()
         radarJob = scope.launch {
             while (isActive) {
-                delay(1800)
-                if (currentScreen == LoaderScreen.PLAY || currentScreen == LoaderScreen.DIAGNOSTICS) {
+                val delayMs = if (windowBackgrounded && !settings.autoInject) {
+                    RADAR_BACKGROUND_INTERVAL_MS
+                } else {
+                    RADAR_ACTIVE_INTERVAL_MS
+                }
+                delay(delayMs)
+                val shouldPoll = !windowBackgrounded || settings.autoInject || launchState is LaunchState.Started
+                if (shouldPoll && (currentScreen == LoaderScreen.PLAY || currentScreen == LoaderScreen.DIAGNOSTICS || settings.autoInject)) {
                     refreshProcessesNow()
                 }
             }
@@ -243,24 +333,42 @@ class LauncherController(
         if (refreshJob?.isActive == true) return
         refreshJob = scope.launch {
             runCatching {
-                val (resolvedPayload, exists) = withContext(Dispatchers.IO) {
-                    val p = LoaderBootstrapper.resolvePayloadPath(settings.customAgentPath)
-                    p to Files.isRegularFile(p)
+                val telemetry = withContext(Dispatchers.IO) {
+                    LoaderBootstrapper.computePayloadTelemetry(settings.customAgentPath)
                 }
-                payloadPath = resolvedPayload
-                payloadExists = exists
+                payloadPath = telemetry.path
+                payloadExists = telemetry.exists
+                payloadShaShort = telemetry.shaShort
+                payloadSizeLabel = telemetry.sizeLabel
+
                 val found = JvmInjector.scanProcesses(settings.showAllJvmProcesses)
                 processes = found
                 val livePids = found.mapTo(mutableSetOf()) { it.pid }
                 autoInjectedPids.retainAll(livePids)
                 preAgentSyncPids.retainAll(livePids)
+                preAgentProbeCounts.keys.retainAll(livePids)
 
                 if (instances.isEmpty()) {
-                    instances = InstanceManager.discoverInstances()
+                    instances = InstanceManager.discoverInstances(settings.customInstancesDir)
                 }
 
                 if (selectedPid == null || selectedPid !in livePids) {
                     selectedPid = found.firstOrNull()?.pid
+                }
+
+                // Resolve LaunchState.Started only when game process appears OR timeout elapses
+                val curLaunch = launchState
+                if (curLaunch is LaunchState.Started) {
+                    val mcRunning = found.any { it.isMinecraft }
+                    val elapsed = System.currentTimeMillis() - launchStartedAtMs
+                    if (mcRunning || elapsed >= LAUNCH_STARTED_TIMEOUT_MS) {
+                        val startedInst = launchStartedInstance
+                        if (mcRunning && settings.autoCleanAgentAfterLaunch && !curLaunch.vanillaOnly && startedInst != null) {
+                            scope.launch { InstanceManager.cleanSingleInstance(startedInst) }
+                        }
+                        launchState = LaunchState.Idle
+                        launchStartedInstance = null
+                    }
                 }
 
                 if (!userPickedMode) {
@@ -277,6 +385,7 @@ class LauncherController(
                     val stillActive = JvmInjector.isClientActive(currentInject.pid)
                     if (!stillActive) {
                         injectState = InjectState.Idle
+                        sessionStartedAtMs = null
                     }
                 } else if (
                     target != null &&
@@ -284,10 +393,17 @@ class LauncherController(
                     target.pid !in preAgentSyncPids &&
                     injectState == InjectState.Idle
                 ) {
-                    autoInjectedPids.add(target.pid)
-                    if (JvmInjector.isClientActive(target.pid, forceProbe = true)) {
-                        preAgentSyncPids.add(target.pid)
-                        injectState = InjectState.Success(target.pid)
+                    val probes = preAgentProbeCounts[target.pid] ?: 0
+                    if (probes < MAX_PRE_AGENT_PROBES) {
+                        preAgentProbeCounts[target.pid] = probes + 1
+                        autoInjectedPids.add(target.pid)
+                        if (JvmInjector.isClientActive(target.pid, forceProbe = true)) {
+                            preAgentSyncPids.add(target.pid)
+                            injectState = InjectState.Success(target.pid)
+                            if (sessionStartedAtMs == null) {
+                                sessionStartedAtMs = System.currentTimeMillis()
+                            }
+                        }
                     }
                 }
 
@@ -299,9 +415,21 @@ class LauncherController(
                     !target.hasPreAgent &&
                     payloadExists &&
                     injectState == InjectState.Idle &&
-                    target.pid !in autoInjectedPids
+                    target.pid !in autoInjectedPids &&
+                    autoInjectDelayJob?.isActive != true
                 ) {
-                    injectIntoSelected()
+                    val delaySec = settings.autoInjectDelaySec.coerceIn(0, 10)
+                    if (delaySec == 0) {
+                        injectIntoSelected()
+                    } else {
+                        val scheduledPid = target.pid
+                        autoInjectDelayJob = scope.launch {
+                            delay(delaySec * 1000L)
+                            if (settings.autoInject && selectedProcess?.pid == scheduledPid && injectState == InjectState.Idle) {
+                                injectIntoSelected()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -326,13 +454,23 @@ class LauncherController(
     }
 
     fun refreshEverythingNow() {
+        if (isRefreshing) return
+        isRefreshing = true
         scope.launch {
-            runCatching {
-                instances = InstanceManager.discoverInstances()
+            try {
+                runCatching {
+                    instances = InstanceManager.discoverInstances(settings.customInstancesDir)
+                }
+                refreshProcessesNow()
+                refreshProfilesAndFriends()
+                refreshDiagnostics()
+                if (currentScreen == LoaderScreen.DIAGNOSTICS) {
+                    refreshLogsNow()
+                }
+                delay(320L)
+            } finally {
+                isRefreshing = false
             }
-            refreshProcessesNow()
-            refreshProfilesAndFriends()
-            refreshDiagnostics()
         }
     }
 
@@ -342,19 +480,37 @@ class LauncherController(
         val current = injectState
         if (current is InjectState.Error || (current is InjectState.Success && current.pid != pid)) {
             injectState = InjectState.Idle
+            sessionStartedAtMs = null
         }
     }
 
-    fun launchSelectedInstance() {
+    fun triggerPrimaryHomeAction() {
+        if (currentScreen != LoaderScreen.PLAY) return
+        when (actionMode) {
+            HomeActionMode.LAUNCH -> launchSelectedInstance(vanillaOnly = false)
+            HomeActionMode.INJECT -> injectIntoSelected()
+        }
+    }
+
+    fun launchSelectedInstance(vanillaOnly: Boolean = false) {
         val target = selectedInstance ?: run {
             launchState = LaunchState.Error(
-                tr("Не найдено сборок Freesm / Prism / MultiMC.", "No Freesm / Prism / MultiMC instances found.")
+                tr("Не найдено сборок Minecraft.", "No Minecraft instances found.")
             )
             return
         }
-        if (!target.isCompatible) {
+        if (!vanillaOnly && !target.isCompatible) {
             launchState = LaunchState.Error(
                 tr("Профиль ${target.name} несовместим (нужен Fabric 1.21.11).", "Profile ${target.name} requires Fabric 1.21.11.")
+            )
+            return
+        }
+        if (!target.canDirectLaunch) {
+            launchState = LaunchState.Error(
+                tr(
+                    "Запустите «${target.name}» в ${target.launcherName}, затем переключитесь на «Инжект в игру».",
+                    "Start \"${target.name}\" in ${target.launcherName}, then switch to Inject Running."
+                )
             )
             return
         }
@@ -364,32 +520,47 @@ class LauncherController(
 
         launchState = LaunchState.Launching
         scope.launch {
-            val (resolved, exists) = withContext(Dispatchers.IO) {
-                val p = LoaderBootstrapper.resolvePayloadPath(settings.customAgentPath)
-                p to Files.isRegularFile(p)
-            }
-            payloadPath = resolved
-            payloadExists = exists
-            if (!exists) {
-                launchState = LaunchState.Error(
-                    tr("Файл агента aether-agent.jar не найден.", "aether-agent.jar payload was not found.")
+            val result = if (vanillaOnly) {
+                InstanceManager.launchInstanceVanilla(
+                    instance = target,
+                    ramAllocationMb = settings.ramAllocationMb,
+                    gcPreset = settings.gcPreset,
+                    isEnglish = isEnglish
                 )
-                return@launch
+            } else {
+                val telemetry = withContext(Dispatchers.IO) {
+                    LoaderBootstrapper.computePayloadTelemetry(settings.customAgentPath)
+                }
+                payloadPath = telemetry.path
+                payloadExists = telemetry.exists
+                payloadShaShort = telemetry.shaShort
+                payloadSizeLabel = telemetry.sizeLabel
+                if (!telemetry.exists) {
+                    launchState = LaunchState.Error(
+                        tr("Файл агента aether-agent.jar не найден.", "aether-agent.jar payload was not found.")
+                    )
+                    return@launch
+                }
+                InstanceManager.launchInstanceWithAgent(
+                    instance = target,
+                    agentJar = telemetry.path,
+                    ramAllocationMb = settings.ramAllocationMb,
+                    gcPreset = settings.gcPreset,
+                    isEnglish = isEnglish
+                )
             }
 
-            val result = InstanceManager.launchInstanceWithAgent(target, resolved)
             result.fold(
                 onSuccess = {
-                    launchState = LaunchState.Started(target.name)
-                    if (settings.minimizeAfterInject) {
-                        delay(900)
-                        minimizeRequested = true
-                    }
-                    delay(3500)
-                    launchState = LaunchState.Idle
+                    launchStartedAtMs = System.currentTimeMillis()
+                    launchStartedInstance = target
+                    launchState = LaunchState.Started(target.name, vanillaOnly)
+                    dispatchPostAction()
                 },
                 onFailure = { err ->
-                    launchState = LaunchState.Error(err.message ?: tr("Не удалось запустить сборку.", "Failed to launch instance."))
+                    launchState = LaunchState.Error(
+                        err.message ?: tr("Не удалось запустить сборку.", "Failed to launch instance.")
+                    )
                 }
             )
         }
@@ -397,7 +568,9 @@ class LauncherController(
 
     fun injectIntoSelected() {
         val target = selectedProcess ?: run {
-            injectState = InjectState.Error(tr("Запущенный процесс Minecraft 1.21.11 не найден.", "No running Minecraft 1.21.11 process found."))
+            injectState = InjectState.Error(
+                tr("Запущенный процесс Minecraft 1.21.11 не найден.", "No running Minecraft 1.21.11 process found.")
+            )
             return
         }
         if (injectState is InjectState.Injecting || (injectState as? InjectState.Success)?.pid == target.pid) {
@@ -409,35 +582,108 @@ class LauncherController(
 
         injectState = InjectState.Injecting
         scope.launch {
-            val (resolved, exists) = withContext(Dispatchers.IO) {
-                val p = LoaderBootstrapper.resolvePayloadPath(settings.customAgentPath)
-                p to Files.isRegularFile(p)
+            val telemetry = withContext(Dispatchers.IO) {
+                LoaderBootstrapper.computePayloadTelemetry(settings.customAgentPath)
             }
-            payloadPath = resolved
-            payloadExists = exists
-            if (!exists) {
-                injectState = InjectState.Error(tr("Файл агента aether-agent.jar не найден.", "aether-agent.jar payload not found."))
+            payloadPath = telemetry.path
+            payloadExists = telemetry.exists
+            payloadShaShort = telemetry.shaShort
+            payloadSizeLabel = telemetry.sizeLabel
+            if (!telemetry.exists) {
+                injectState = InjectState.Error(
+                    tr("Файл агента aether-agent.jar не найден.", "aether-agent.jar payload not found.")
+                )
                 return@launch
             }
 
             val result = JvmInjector.injectAgent(
                 pid = target.pid,
-                agentJar = resolved,
-                options = "mc=1.21.11;loader=fabric"
+                agentJar = telemetry.path,
+                options = "mc=1.21.11;loader=fabric",
+                isEnglish = isEnglish
             )
             result.fold(
                 onSuccess = {
                     autoInjectedPids.add(target.pid)
                     injectState = InjectState.Success(target.pid)
-                    if (settings.minimizeAfterInject) {
-                        delay(700)
-                        minimizeRequested = true
-                    }
+                    sessionStartedAtMs = System.currentTimeMillis()
+                    dispatchPostAction()
                 },
                 onFailure = { err ->
-                    injectState = InjectState.Error(err.message ?: tr("Ошибка подключения к JVM (Attach API).", "Failed to attach to JVM."))
+                    injectState = InjectState.Error(
+                        err.message ?: tr("Ошибка подключения к JVM (Attach API).", "Failed to attach to JVM.")
+                    )
                 }
             )
+        }
+    }
+
+    private fun dispatchPostAction() {
+        val behavior = settings.effectivePostAction
+        if (behavior == PostActionBehavior.KEEP_OPEN) return
+        scope.launch {
+            delay(800L)
+            postActionRequest = behavior
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Instance Mod Toggle Drawer & Folders
+    // -------------------------------------------------------------------------
+
+    fun loadModsForSelectedInstance() {
+        val target = selectedInstance ?: run {
+            instanceMods = emptyList()
+            return
+        }
+        isLoadingMods = true
+        scope.launch {
+            try {
+                instanceMods = InstanceManager.listInstanceMods(target)
+            } finally {
+                isLoadingMods = false
+            }
+        }
+    }
+
+    fun toggleInstanceMod(mod: InstanceModItem) {
+        scope.launch {
+            InstanceManager.toggleInstanceMod(mod).onSuccess { updated ->
+                instanceMods = instanceMods.map { if (it.fullPath == mod.fullPath) updated else it }
+                    .sortedWith(compareByDescending<InstanceModItem> { it.enabled }.thenBy { it.displayName.lowercase() })
+                // Re-scan instance metadata so mod count & badges stay fresh
+                instances = InstanceManager.discoverInstances(settings.customInstancesDir)
+            }
+        }
+    }
+
+    fun openInstanceFolder(inst: GameInstanceInfo) {
+        scope.launch { PlatformInfo.openDirectory(Paths.get(inst.instanceDirPath)) }
+    }
+
+    fun openInstanceModsFolder(inst: GameInstanceInfo) {
+        scope.launch {
+            val base = if (inst.gameDirPath.isNotBlank()) Paths.get(inst.gameDirPath) else Paths.get(inst.instanceDirPath)
+            PlatformInfo.openDirectory(base.resolve("mods"))
+        }
+    }
+
+    fun openInstanceScreenshotsFolder(inst: GameInstanceInfo) {
+        scope.launch {
+            val base = if (inst.gameDirPath.isNotBlank()) Paths.get(inst.gameDirPath) else Paths.get(inst.instanceDirPath)
+            PlatformInfo.openDirectory(base.resolve("screenshots"))
+        }
+    }
+
+    fun openInstanceLatestLog(inst: GameInstanceInfo) {
+        scope.launch {
+            val base = if (inst.gameDirPath.isNotBlank()) Paths.get(inst.gameDirPath) else Paths.get(inst.instanceDirPath)
+            val log = base.resolve("logs").resolve("latest.log")
+            if (withContext(Dispatchers.IO) { Files.isRegularFile(log) }) {
+                PlatformInfo.openFile(log)
+            } else {
+                PlatformInfo.openDirectory(base.resolve("logs"))
+            }
         }
     }
 
@@ -447,110 +693,86 @@ class LauncherController(
 
     fun refreshProfilesAndFriends() {
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                val cfgDir = LauncherPaths.configsDir
-                var activeName = "client"
-                val clientFile = cfgDir.resolve("client.json")
-                if (Files.isRegularFile(clientFile)) {
-                    runCatching {
-                        val root = json.parseToJsonElement(Files.readString(clientFile, StandardCharsets.UTF_8)).jsonObject
-                        root["activeConfig"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let {
-                            activeName = it
-                        }
-                    }
-                }
-
-                val loadedProfiles = mutableListOf<ClientProfileItem>()
-                if (Files.isDirectory(cfgDir)) {
-                    runCatching {
-                        Files.list(cfgDir).use { stream ->
-                            stream.filter { p ->
-                                val n = p.fileName.toString()
-                                Files.isRegularFile(p) && n.endsWith(".json") && !n.endsWith(".tmp") && !n.endsWith(".bak")
-                            }.forEach { file ->
-                                val name = file.fileName.toString().removeSuffix(".json")
-                                val enabled = countEnabledModulesInConfig(file)
-                                val modLabel = runCatching {
-                                    dateFmt.format(Files.getLastModifiedTime(file).toInstant())
-                                }.getOrDefault("—")
-                                loadedProfiles.add(
-                                    ClientProfileItem(
-                                        name = name,
-                                        isActive = name.equals(activeName, ignoreCase = true),
-                                        enabledCount = enabled,
-                                        modifiedLabel = modLabel
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-                if (loadedProfiles.none { it.name == "client" }) {
-                    loadedProfiles.add(0, ClientProfileItem("client", activeName == "client", 0, "—"))
-                }
-                loadedProfiles.sortWith(compareByDescending<ClientProfileItem> { it.isActive }.thenBy { it.name.lowercase() })
-
-                val loadedFriends = readFriendsFile()
-                Triple(activeName, loadedProfiles.toList(), loadedFriends)
-            }
-            activeProfileName = result.first
-            profiles = result.second
-            friends = result.third
+            val snap = withContext(Dispatchers.IO) { ProfileRepository.loadAll() }
+            activeProfileName = snap.activeProfileName
+            profiles = snap.profiles
+            friends = snap.friends
         }
     }
 
     fun activateProfile(name: String) {
         scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    val cfgDir = LauncherPaths.configsDir
-                    val src = cfgDir.resolve("$name.json")
-                    val clientFile = cfgDir.resolve("client.json")
-                    if (!Files.isRegularFile(src)) return@runCatching false
-                    val root = json.parseToJsonElement(Files.readString(src, StandardCharsets.UTF_8)).jsonObject
-                    val updated = JsonObject(root + ("activeConfig" to JsonPrimitive(name)))
-                    writeStringAtomically(clientFile, json.encodeToString(JsonObject.serializer(), updated))
-                    true
-                }.getOrDefault(false)
-            }
-            if (ok) {
-                profileBanner = tr("Активный профиль: $name", "Active profile: $name")
-                refreshProfilesAndFriends()
+            val ok = withContext(Dispatchers.IO) { ProfileRepository.activateProfile(name) }
+            profileBanner = if (ok) {
+                tr("Активный профиль: $name", "Active profile: $name")
             } else {
-                profileBanner = tr("Не удалось активировать профиль $name", "Could not activate profile $name")
+                tr("Не удалось активировать профиль $name", "Could not activate profile $name")
             }
+            refreshProfilesAndFriends()
         }
     }
 
     fun createProfileFromCurrent(rawName: String) {
-        val sanitized = rawName.trim().replace(Regex("[^a-zA-Z0-9_\\-.]"), "_")
-        if (sanitized.isBlank() || sanitized == "client") {
-            profileBanner = tr("Введите корректное имя профиля", "Enter a valid profile name")
-            return
-        }
         scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    val cfgDir = LauncherPaths.configsDir
-                    Files.createDirectories(cfgDir)
-                    val clientFile = cfgDir.resolve("client.json")
-                    val content = if (Files.isRegularFile(clientFile)) {
-                        val root = json.parseToJsonElement(Files.readString(clientFile, StandardCharsets.UTF_8)).jsonObject
-                        val updated = JsonObject(root + ("activeConfig" to JsonPrimitive(sanitized)))
-                        json.encodeToString(JsonObject.serializer(), updated)
+            val res = withContext(Dispatchers.IO) { ProfileRepository.createProfileFromCurrent(rawName) }
+            res.fold(
+                onSuccess = { name ->
+                    profileBanner = tr("Профиль «$name» сохранён", "Profile \"$name\" saved")
+                },
+                onFailure = { err ->
+                    profileBanner = if (err.message == "invalid_name") {
+                        tr("Введите корректное имя профиля (не «client»)", "Enter a valid profile name (not \"client\")")
                     } else {
-                        """{"activeConfig":"$sanitized","modules":{},"hud":{}}"""
+                        tr("Ошибка сохранения профиля", "Failed to save profile")
                     }
-                    writeStringAtomically(cfgDir.resolve("$sanitized.json"), content)
-                    writeStringAtomically(clientFile, content)
-                    true
-                }.getOrDefault(false)
-            }
+                }
+            )
+            refreshProfilesAndFriends()
+        }
+    }
+
+    fun saveCurrentIntoProfile(name: String) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { ProfileRepository.saveCurrentIntoProfile(name) }
             profileBanner = if (ok) {
-                tr("Профиль «$sanitized» сохранён", "Profile \"$sanitized\" saved")
+                tr("Текущие настройки сохранены в «$name»", "Saved current config into \"$name\"")
             } else {
-                tr("Ошибка сохранения профиля", "Failed to save profile")
+                tr("Не удалось обновить профиль «$name»", "Failed to save into \"$name\"")
             }
+            refreshProfilesAndFriends()
+        }
+    }
+
+    fun duplicateProfile(sourceName: String) {
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { ProfileRepository.duplicateProfile(sourceName) }
+            res.fold(
+                onSuccess = { copyName ->
+                    profileBanner = tr("Создана копия «$copyName»", "Duplicated as \"$copyName\"")
+                },
+                onFailure = {
+                    profileBanner = tr("Не удалось дублировать профиль", "Failed to duplicate profile")
+                }
+            )
+            refreshProfilesAndFriends()
+        }
+    }
+
+    fun renameProfile(oldName: String, newRawName: String) {
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { ProfileRepository.renameProfile(oldName, newRawName) }
+            res.fold(
+                onSuccess = { renamed ->
+                    profileBanner = tr("Профиль переименован в «$renamed»", "Renamed profile to \"$renamed\"")
+                },
+                onFailure = { err ->
+                    profileBanner = when (err.message) {
+                        "name_exists" -> tr("Профиль с таким именем уже существует", "A profile with that name already exists")
+                        "invalid_name" -> tr("Введите корректное новое имя профиля", "Enter a valid profile name")
+                        else -> tr("Не удалось переименовать профиль", "Failed to rename profile")
+                    }
+                }
+            )
             refreshProfilesAndFriends()
         }
     }
@@ -558,70 +780,42 @@ class LauncherController(
     fun deleteProfile(name: String) {
         if (name == "client") return
         scope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching { Files.deleteIfExists(LauncherPaths.configsDir.resolve("$name.json")) }
-            }
+            withContext(Dispatchers.IO) { ProfileRepository.deleteProfile(name) }
             profileBanner = tr("Профиль «$name» удалён", "Profile \"$name\" deleted")
+            refreshProfilesAndFriends()
+        }
+    }
+
+    fun createProfileFromTemplate(template: ProfileTemplate) {
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { ProfileRepository.createFromTemplate(template) }
+            res.fold(
+                onSuccess = { name ->
+                    profileBanner = tr("Шаблон «$name» создан и активирован", "Template \"$name\" created & activated")
+                },
+                onFailure = {
+                    profileBanner = tr("Не удалось создать шаблон", "Failed to create template")
+                }
+            )
             refreshProfilesAndFriends()
         }
     }
 
     fun exportProfileToClipboard(name: String) {
         scope.launch {
-            val code = withContext(Dispatchers.IO) {
-                runCatching {
-                    val file = LauncherPaths.configsDir.resolve("$name.json")
-                    if (!Files.isRegularFile(file)) return@runCatching null
-                    val raw = Files.readString(file, StandardCharsets.UTF_8)
-                    val baos = ByteArrayOutputStream()
-                    GZIPOutputStream(baos).use { it.write(raw.toByteArray(StandardCharsets.UTF_8)) }
-                    "aether://" + Base64.getUrlEncoder().withoutPadding().encodeToString(baos.toByteArray())
-                }.getOrNull()
-            }
-            if (code != null && copyToClipboard(code)) {
-                profileBanner = tr("Код aether:// профиля «$name» скопирован", "Copied aether:// code for \"$name\"")
+            val code = withContext(Dispatchers.IO) { ProfileRepository.exportProfileToCode(name) }
+            profileBanner = if (code != null && ClipboardUtils.copyText(code)) {
+                tr("Код aether:// профиля «$name» скопирован", "Copied aether:// code for \"$name\"")
             } else {
-                profileBanner = tr("Не удалось экспортировать профиль", "Failed to export profile")
+                tr("Не удалось экспортировать профиль", "Failed to export profile")
             }
         }
     }
 
     fun importProfileFromClipboard(rawName: String) {
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val clip = readFromClipboard()?.trim() ?: error("empty")
-                    val encoded = if (clip.startsWith("aether://")) clip.removePrefix("aether://") else clip
-                    val bytes = Base64.getUrlDecoder().decode(encoded)
-                    if (bytes.size > 512 * 1024) error("too large")
-                    val jsonStr = runCatching {
-                        GZIPInputStream(ByteArrayInputStream(bytes)).use { gzis ->
-                            val out = ByteArrayOutputStream()
-                            val buf = ByteArray(4096)
-                            var total = 0
-                            while (true) {
-                                val r = gzis.read(buf)
-                                if (r == -1) break
-                                total += r
-                                if (total > 512 * 1024) error("too large")
-                                out.write(buf, 0, r)
-                            }
-                            out.toString(StandardCharsets.UTF_8)
-                        }
-                    }.getOrElse { String(bytes, StandardCharsets.UTF_8) }
-
-                    val root = json.parseToJsonElement(jsonStr).jsonObject
-                    val sanitized = rawName.trim().replace(Regex("[^a-zA-Z0-9_\\-.]"), "_")
-                        .ifBlank { "imported_${System.currentTimeMillis() % 10000}" }
-                    val updated = JsonObject(root + ("activeConfig" to JsonPrimitive(sanitized)))
-                    val cfgDir = LauncherPaths.configsDir
-                    Files.createDirectories(cfgDir)
-                    val serialized = json.encodeToString(JsonObject.serializer(), updated)
-                    writeStringAtomically(cfgDir.resolve("$sanitized.json"), serialized)
-                    writeStringAtomically(cfgDir.resolve("client.json"), serialized)
-                    sanitized
-                }
-            }
+            val clip = withContext(Dispatchers.IO) { ClipboardUtils.readText().orEmpty() }
+            val result = withContext(Dispatchers.IO) { ProfileRepository.importProfileFromCode(clip, rawName) }
             result.fold(
                 onSuccess = { name ->
                     profileBanner = tr("Импортирован профиль «$name»", "Imported profile \"$name\"")
@@ -634,31 +828,66 @@ class LauncherController(
         }
     }
 
-    fun addFriend(rawName: String) {
-        val name = rawName.trim()
-        if (name.isBlank()) return
+    fun exportProfileToFile(name: String) {
         scope.launch {
-            val updated = withContext(Dispatchers.IO) {
-                val cur = readFriendsFile().toMutableList()
-                if (cur.none { it.equals(name, ignoreCase = true) }) {
-                    cur.add(name)
-                    cur.sortWith(String.CASE_INSENSITIVE_ORDER)
-                    writeFriendsFile(cur)
+            val dest = PlatformInfo.chooseFile(
+                title = tr("Экспорт профиля $name", "Export Profile $name"),
+                extensionDescription = "JSON Config (*.json)",
+                extension = "json",
+                initialDir = LauncherPaths.configsDir,
+                saveMode = true,
+                defaultFileName = "$name.json"
+            ) ?: return@launch
+            val res = withContext(Dispatchers.IO) { ProfileRepository.exportProfileToFile(name, dest) }
+            res.fold(
+                onSuccess = { saved ->
+                    profileBanner = tr("Экспортировано в ${saved.fileName}", "Exported to ${saved.fileName}")
+                },
+                onFailure = {
+                    profileBanner = tr("Ошибка экспорта в файл", "Failed to export profile file")
                 }
-                cur.toList()
-            }
-            friends = updated
+            )
         }
+    }
+
+    fun importProfileFromFile() {
+        scope.launch {
+            val src = PlatformInfo.chooseFile(
+                title = tr("Импорт профиля (.json)", "Import Profile (.json)"),
+                extensionDescription = "JSON Config (*.json)",
+                extension = "json",
+                initialDir = LauncherPaths.configsDir,
+                saveMode = false
+            ) ?: return@launch
+            val res = withContext(Dispatchers.IO) { ProfileRepository.importProfileFromFile(src) }
+            res.fold(
+                onSuccess = { name ->
+                    profileBanner = tr("Импортирован профиль «$name»", "Imported profile \"$name\"")
+                    refreshProfilesAndFriends()
+                },
+                onFailure = {
+                    profileBanner = tr("Файл не является корректным JSON конфигом", "Selected file is not a valid JSON config")
+                }
+            )
+        }
+    }
+
+    fun addFriend(rawName: String): Boolean {
+        val trimmed = rawName.trim()
+        if (trimmed.isEmpty()) return false
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                ProfileRepository.addFriends(trimmed, isEnglish = isEnglish)
+            }
+            friends = res.friends
+            friendBanner = res.errorMessage
+        }
+        return true
     }
 
     fun removeFriend(name: String) {
         scope.launch {
-            val updated = withContext(Dispatchers.IO) {
-                val cur = readFriendsFile().filterNot { it.equals(name, ignoreCase = true) }
-                writeFriendsFile(cur)
-                cur
-            }
-            friends = updated
+            friends = withContext(Dispatchers.IO) { ProfileRepository.removeFriend(name) }
         }
     }
 
@@ -666,88 +895,91 @@ class LauncherController(
         profileBanner = null
     }
 
+    fun dismissFriendBanner() {
+        friendBanner = null
+    }
+
     // -------------------------------------------------------------------------
-    // Diagnostics
+    // Diagnostics, Live Logs & Safe Maintenance
     // -------------------------------------------------------------------------
 
     fun refreshDiagnostics() {
         scope.launch {
-            val data = withContext(Dispatchers.IO) {
-                val javaVer = System.getProperty("java.version", "?")
-                val javaVendor = System.getProperty("java.vendor", "")
-                val javaOk = javaVer.substringBefore('.').toIntOrNull()?.let { it >= 21 } ?: true
-                val attach = JvmInjector.isAttachAvailable()
-                val resolved = LoaderBootstrapper.resolvePayloadPath(settings.customAgentPath)
-                val exists = Files.isRegularFile(resolved)
-                val sha = if (exists) runCatching { HashUtils.sha256(resolved).take(12) }.getOrDefault("?") else "—"
-                val sizeMb = if (exists) {
-                    val bytes = runCatching { Files.size(resolved) }.getOrDefault(0L)
-                    String.format(java.util.Locale.ROOT, "%.2f MB", bytes / (1024.0 * 1024.0))
-                } else "—"
-
-                val compatInstances = instances.count { it.isCompatible }
-                val runningMc = processes.count { it.isMinecraft }
-
-                val checks = listOf(
-                    DiagnosticCheckItem(
-                        titleRu = "Java Runtime",
-                        titleEn = "Java Runtime",
-                        detailRu = "Java $javaVer ($javaVendor)",
-                        detailEn = "Java $javaVer ($javaVendor)",
-                        ok = javaOk
-                    ),
-                    DiagnosticCheckItem(
-                        titleRu = "Java Attach API (jdk.attach)",
-                        titleEn = "Java Attach API (jdk.attach)",
-                        detailRu = if (attach) "Доступен для динамического инжекта" else "Недоступен в текущей JVM",
-                        detailEn = if (attach) "Available for dynamic injection" else "Unavailable in current JVM",
-                        ok = attach
-                    ),
-                    DiagnosticCheckItem(
-                        titleRu = "Агент aether-agent.jar",
-                        titleEn = "Payload aether-agent.jar",
-                        detailRu = if (exists) "$sizeMb · SHA-256: $sha" else "Не найден в payloads/",
-                        detailEn = if (exists) "$sizeMb · SHA-256: $sha" else "Not found in payloads/",
-                        ok = exists
-                    ),
-                    DiagnosticCheckItem(
-                        titleRu = "Сборки Fabric 1.21.11",
-                        titleEn = "Fabric 1.21.11 Instances",
-                        detailRu = "Совместимых: $compatInstances из ${instances.size}",
-                        detailEn = "Compatible: $compatInstances of ${instances.size}",
-                        ok = compatInstances > 0,
-                        warning = compatInstances == 0
-                    ),
-                    DiagnosticCheckItem(
-                        titleRu = "Процессы Minecraft",
-                        titleEn = "Minecraft Processes",
-                        detailRu = if (runningMc > 0) "Обнаружено: $runningMc" else "Игра сейчас не запущена",
-                        detailEn = if (runningMc > 0) "Detected: $runningMc" else "Game is not running",
-                        ok = runningMc > 0,
-                        warning = runningMc == 0
-                    )
-                )
-                Triple(sha, sizeMb, checks)
+            val snap = withContext(Dispatchers.IO) {
+                DiagnosticsService.runHealthChecks(settings.customAgentPath, instances, processes)
             }
-            payloadShaShort = data.first
-            payloadSizeLabel = data.second
-            diagnosticChecks = data.third
+            payloadPath = snap.telemetry.path
+            payloadExists = snap.telemetry.exists
+            payloadShaShort = snap.telemetry.shaShort
+            payloadSizeLabel = snap.telemetry.sizeLabel
+            diagnosticChecks = snap.checks
+        }
+    }
+
+    fun refreshLogsNow() {
+        scope.launch {
+            val snap = withContext(Dispatchers.IO) {
+                DiagnosticsService.readLiveLogs(selectedInstance)
+            }
+            liveLogs = snap.entries
+            logSourcePath = snap.sourcePath
+            logHeuristicHintRu = snap.heuristicHintRu
+            logHeuristicHintEn = snap.heuristicHintEn
+        }
+    }
+
+    fun copyLogsToClipboard(entries: List<LogEntry>) {
+        val text = entries.joinToString("\n") { "[${it.timestamp}] [${it.level.name}/${it.source}] ${it.message}" }
+        diagnosticBanner = if (text.isNotBlank() && ClipboardUtils.copyText(text)) {
+            tr("Логи скопированы в буфер обмена (${entries.size} строк)", "Copied ${entries.size} log lines to clipboard")
+        } else {
+            tr("Нет строк для копирования", "No log lines to copy")
+        }
+    }
+
+    fun runDiagnosticQuickFix(fix: DiagnosticQuickFix) {
+        when (fix) {
+            DiagnosticQuickFix.REEXTRACT_AGENT -> {
+                scope.launch {
+                    val telemetry = withContext(Dispatchers.IO) {
+                        LoaderBootstrapper.forceReextractEmbeddedAgent()
+                    }
+                    payloadPath = telemetry.path
+                    payloadExists = telemetry.exists
+                    payloadShaShort = telemetry.shaShort
+                    payloadSizeLabel = telemetry.sizeLabel
+                    diagnosticBanner = if (telemetry.exists) {
+                        DiagnosticsService.formatQuickFixHelp(fix, isEnglish)
+                    } else {
+                        tr("Не удалось извлечь встроенный агент", "Failed to extract embedded agent")
+                    }
+                    refreshDiagnostics()
+                }
+            }
+            DiagnosticQuickFix.LOCATE_INSTANCES -> {
+                browseCustomInstancesDir()
+            }
+            DiagnosticQuickFix.JAVA_HELP -> {
+                diagnosticBanner = DiagnosticsService.formatQuickFixHelp(fix, isEnglish)
+            }
+            DiagnosticQuickFix.OPEN_PAYLOADS -> {
+                openPayloadsFolder()
+            }
         }
     }
 
     fun copyDiagnosticReportToClipboard() {
-        val report = buildString {
-            appendLine("=== AetherLauncher Diagnostic Report ===")
-            appendLine("Version: v${UpdateManager.CURRENT_VERSION}")
-            appendLine("OS: ${System.getProperty("os.name")} ${System.getProperty("os.arch")}")
-            appendLine("Java: ${System.getProperty("java.version")} (${System.getProperty("java.vendor")})")
-            appendLine("Attach API: $attachReady")
-            appendLine("Payload: $payloadPath (exists=$payloadExists, size=$payloadSizeLabel, sha256=$payloadShaShort)")
-            appendLine("Instances: ${instances.size} (compatible=${instances.count { it.isCompatible }})")
-            appendLine("Processes: ${processes.size} (minecraft=${processes.count { it.isMinecraft }})")
-            appendLine("RootDir: ${LauncherPaths.rootDir}")
-        }
-        diagnosticBanner = if (copyToClipboard(report)) {
+        val report = DiagnosticsService.formatDiagnosticReport(
+            attachReady = attachReady,
+            payloadPath = payloadPath,
+            payloadExists = payloadExists,
+            payloadSizeLabel = payloadSizeLabel,
+            payloadShaShort = payloadShaShort,
+            instances = instances,
+            processes = processes,
+            recentLogs = liveLogs
+        )
+        diagnosticBanner = if (ClipboardUtils.copyText(report)) {
             tr("Отчёт скопирован в буфер обмена", "Diagnostic report copied to clipboard")
         } else {
             tr("Не удалось скопировать отчёт", "Could not access system clipboard")
@@ -758,37 +990,154 @@ class LauncherController(
         diagnosticBanner = null
     }
 
-    // -------------------------------------------------------------------------
-    // Settings, Reset, Updates & Trace Cleaner
-    // -------------------------------------------------------------------------
+    /**
+     * Safe Maintenance:
+     * - [cleanTempAndFlags]: cleans temp caches, logs, cached payloads, and strips `-javaagent` from instance.cfg.
+     * - [resetUiSettingsOnly]: resets ONLY `loader_settings.json` UI preferences.
+     * Strictly NEVER deletes user named profiles (`configs/<name>.json`), `friends.json`, or `waypoints.json`!
+     */
+    fun runSafeMaintenance(cleanTempAndFlags: Boolean, resetUiSettingsOnly: Boolean) {
+        if (!cleanTempAndFlags && !resetUiSettingsOnly) return
+        scope.launch {
+            runCatching {
+                var cleanedInstances = 0
+                if (cleanTempAndFlags) {
+                    cleanedInstances = withContext(Dispatchers.IO) {
+                        DiagnosticsService.cleanTempCachesAndAgentFlags(settings.customInstancesDir)
+                    }
+                }
+                if (resetUiSettingsOnly) {
+                    val fresh = withContext(Dispatchers.IO) {
+                        DiagnosticsService.resetLauncherUiSettingsOnly()
+                    }
+                    settings = fresh
+                }
 
-    private var settingsSaveJob: Job? = null
+                // Immediately recompute payload telemetry so sidebar & Play never show stale "Agent ready"
+                val existsAfter = withContext(Dispatchers.IO) {
+                    val currentTarget = if (settings.customAgentPath.isNotBlank()) {
+                        runCatching { Paths.get(settings.customAgentPath.trim()) }.getOrNull()
+                    } else {
+                        LauncherPaths.payloadsDir.resolve("aether-agent.jar")
+                    }
+                    currentTarget != null && Files.isRegularFile(currentTarget)
+                }
+                if (cleanTempAndFlags && !existsAfter) {
+                    payloadExists = false
+                    payloadShaShort = "—"
+                    payloadSizeLabel = "—"
+                }
+
+                traceCleanBanner = when {
+                    cleanTempAndFlags && resetUiSettingsOnly -> tr(
+                        "Временные кэши очищены (сборок: $cleanedInstances), UI-настройки сброшены. Ваши профили сохранены.",
+                        "Temp caches cleaned ($cleanedInstances instances) and UI settings reset. Your profiles were preserved."
+                    )
+                    cleanTempAndFlags -> tr(
+                        "Кэши, логи и -javaagent очищены (сборок: $cleanedInstances). Ваши профили сохранены.",
+                        "Temp caches, logs, and -javaagent cleaned ($cleanedInstances instances). Profiles preserved."
+                    )
+                    else -> tr(
+                        "UI-настройки лаунчера сброшены к значениям по умолчанию. Профили игры сохранены.",
+                        "Launcher UI settings reset to defaults. All game profiles preserved."
+                    )
+                }
+                refreshProfilesAndFriends()
+                refreshDiagnostics()
+                refreshLogsNow()
+            }.onFailure { err ->
+                traceCleanBanner = tr("Ошибка очистки: ${err.message}", "Cleanup failed: ${err.message}")
+            }
+        }
+    }
+
+    fun dismissTraceCleanBanner() {
+        traceCleanBanner = null
+    }
+
+    // -------------------------------------------------------------------------
+    // Settings, File Pickers, Updates & Safe Reset
+    // -------------------------------------------------------------------------
 
     fun updateSettings(newSettings: LoaderSettings) {
-        settings = newSettings
+        val prev = settings
+        val synced = newSettings.copy(
+            minimizeAfterInject = newSettings.postActionBehavior == PostActionBehavior.MINIMIZE
+        )
+        settings = synced
+
+        val agentPathChanged = prev.customAgentPath != synced.customAgentPath
+        val showAllChanged = prev.showAllJvmProcesses != synced.showAllJvmProcesses
+        val instancesDirChanged = prev.customInstancesDir != synced.customInstancesDir
+        val channelChanged = prev.releaseChannel != synced.releaseChannel
+
+        if (channelChanged) {
+            updateInfo = null
+            hasUnreadUpdate = false
+        }
+
         settingsSaveJob?.cancel()
         settingsSaveJob = scope.launch {
-            delay(350)
-            val (resolvedPath, exists) = withContext(Dispatchers.IO) {
+            delay(280)
+            val telemetry = withContext(Dispatchers.IO) {
                 runCatching { LauncherStateStore.save(settings) }
-                val p = LoaderBootstrapper.resolvePayloadPath(newSettings.customAgentPath)
-                p to Files.isRegularFile(p)
+                if (agentPathChanged) LoaderBootstrapper.computePayloadTelemetry(settings.customAgentPath) else null
             }
-            payloadPath = resolvedPath
-            payloadExists = exists
+            if (telemetry != null) {
+                payloadPath = telemetry.path
+                payloadExists = telemetry.exists
+                payloadShaShort = telemetry.shaShort
+                payloadSizeLabel = telemetry.sizeLabel
+            }
+            if (showAllChanged) {
+                refreshProcessesNow()
+            }
+            if (instancesDirChanged) {
+                instances = InstanceManager.discoverInstances(settings.customInstancesDir)
+                refreshDiagnostics()
+            }
+        }
+    }
+
+    fun browseCustomAgentPath() {
+        scope.launch {
+            val picked = PlatformInfo.chooseFile(
+                title = tr("Выберите aether-agent.jar", "Select aether-agent.jar"),
+                extensionDescription = "Java Archive (*.jar)",
+                extension = "jar",
+                initialDir = LauncherPaths.payloadsDir,
+                saveMode = false
+            ) ?: return@launch
+            updateSettings(settings.copy(customAgentPath = picked.toString()))
+        }
+    }
+
+    fun browseCustomInstancesDir() {
+        scope.launch {
+            val initial = settings.customInstancesDir.trim().takeIf { it.isNotEmpty() }
+                ?.let { runCatching { Paths.get(it) }.getOrNull() }
+            val picked = PlatformInfo.chooseDirectory(
+                title = tr("Выберите папку сборок", "Select Instances Directory"),
+                initialDir = initial
+            ) ?: return@launch
+            updateSettings(settings.copy(customInstancesDir = picked.toString()))
+            diagnosticBanner = tr(
+                "Добавлена папка сборок: ${picked.fileName}",
+                "Custom instances folder set: ${picked.fileName}"
+            )
         }
     }
 
     fun openPayloadsFolder() {
-        PlatformInfo.openDirectory(LauncherPaths.payloadsDir)
+        scope.launch { PlatformInfo.openDirectory(LauncherPaths.payloadsDir) }
     }
 
     fun openConfigsFolder() {
-        PlatformInfo.openDirectory(LauncherPaths.configsDir)
+        scope.launch { PlatformInfo.openDirectory(LauncherPaths.configsDir) }
     }
 
     fun openRootFolder() {
-        PlatformInfo.openDirectory(LauncherPaths.rootDir)
+        scope.launch { PlatformInfo.openDirectory(LauncherPaths.rootDir) }
     }
 
     /**
@@ -796,24 +1145,16 @@ class LauncherController(
      */
     fun resetClientConfig() {
         scope.launch {
-            val banner = withContext(Dispatchers.IO) { resetClientConfigBlocking() }
+            val banner = withContext(Dispatchers.IO) {
+                resetClientConfigBlocking()
+            }
             configResetBanner = banner
             refreshProfilesAndFriends()
         }
     }
 
-    internal fun resetClientConfigBlocking(configsDir: Path = LauncherPaths.configsDir): String {
-        return runCatching {
-            val activeFile = configsDir.resolve("client.json")
-            runCatching { Files.deleteIfExists(activeFile) }
-            tr(
-                "Активный конфиг client.json сброшен (ваши сохранённые профили не затронуты).",
-                "Active client.json reset to defaults (your named profiles were preserved)."
-            )
-        }.getOrElse { err ->
-            tr("Ошибка сброса: ${err.message}", "Reset failed: ${err.message}")
-        }
-    }
+    internal fun resetClientConfigBlocking(configsDir: Path = LauncherPaths.configsDir): String =
+        ProfileRepository.resetActiveClientConfigOnly(configsDir, isEnglish)
 
     fun dismissConfigResetBanner() {
         configResetBanner = null
@@ -823,11 +1164,15 @@ class LauncherController(
         if (isCheckingUpdate) return
         isCheckingUpdate = true
         scope.launch {
-            UpdateManager.checkUpdate().fold(
+            UpdateManager.checkUpdate(
+                channel = settings.releaseChannel,
+                isEnglish = isEnglish
+            ).fold(
                 onSuccess = { info ->
                     updateInfo = info
                     isCheckingUpdate = false
                     if (info.isAvailable) {
+                        hasUnreadUpdate = currentScreen != LoaderScreen.SETTINGS
                         updateBanner = tr(
                             "Доступно обновление v${info.version}",
                             "Update available: v${info.version}"
@@ -849,20 +1194,33 @@ class LauncherController(
         }
     }
 
+    fun markUpdateRead() {
+        hasUnreadUpdate = false
+    }
+
     fun downloadAndApplyUpdate() {
         val info = updateInfo ?: return
         if (isDownloadingUpdate) return
         isDownloadingUpdate = true
         updateProgress = 0f
+        updateDownloadedBytes = 0L
+        updateTotalBytes = info.assetSizeBytes
         scope.launch {
-            UpdateManager.downloadUpdate(info.downloadUrl) { prog ->
-                scope.launch { updateProgress = prog }
+            UpdateManager.downloadUpdate(
+                downloadUrl = info.downloadUrl,
+                isEnglish = isEnglish
+            ) { prog, downloaded, total ->
+                scope.launch {
+                    updateProgress = prog
+                    updateDownloadedBytes = downloaded
+                    updateTotalBytes = total
+                }
             }.fold(
                 onSuccess = {
                     isDownloadingUpdate = false
                     updateBanner = tr(
-                        "Обновление v${info.version} загружено! Перезапустите лаунчер.",
-                        "Update v${info.version} downloaded! Restart launcher to apply."
+                        "Обновление v${info.version} проверено и загружено! Перезапустите лаунчер.",
+                        "Update v${info.version} verified & downloaded! Restart launcher to apply."
                     )
                 },
                 onFailure = { err ->
@@ -873,213 +1231,35 @@ class LauncherController(
         }
     }
 
+    fun openUpdateReleasePage() {
+        val url = updateInfo?.htmlUrl?.takeIf { it.isNotBlank() } ?: UpdateManager.RELEASES_PAGE_URL
+        scope.launch { PlatformInfo.openUrl(url) }
+    }
+
     fun dismissUpdateBanner() {
         updateBanner = null
     }
 
-    fun cleanTraces(cleanLogsAndCaches: Boolean = true, wipeConfigs: Boolean = false, selfDestruct: Boolean = false) {
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    if (cleanLogsAndCaches) {
-                        deleteChildrenRecursively(LauncherPaths.logsDir)
-                        deleteChildrenRecursively(LauncherPaths.payloadsDir)
-                        LoaderBootstrapper.resetExtractedState()
-                        InstanceManager.cleanAllPatchedInstances()
-
-                        val tmpDir = Paths.get(System.getProperty("java.io.tmpdir", "/tmp"))
-                        if (Files.exists(tmpDir)) {
-                            runCatching {
-                                Files.list(tmpDir).use { stream ->
-                                    stream.filter { it.fileName.toString().startsWith("aether", ignoreCase = true) }
-                                        .forEach { deletePathRecursively(it) }
-                                }
-                            }
-                        }
-                    }
-
-                    if (wipeConfigs) {
-                        deleteChildrenRecursively(LauncherPaths.configsDir)
-                        runCatching { Files.deleteIfExists(LauncherPaths.stateFile) }
-                    }
-
-                    if (selfDestruct) {
-                        val codeSource = LauncherController::class.java.protectionDomain?.codeSource?.location
-                            ?.toURI()?.let { Paths.get(it) }
-                        val cacheDir = LauncherPaths.rootDir.toString()
-                        if (PlatformInfo.os == OsType.WINDOWS) {
-                            val exePath = codeSource?.toString().orEmpty()
-                            ProcessBuilder("cmd.exe", "/c", "timeout /t 1 /nobreak >nul & del /f /q \"$exePath\" & rmdir /s /q \"$cacheDir\"").start()
-                        } else {
-                            val path = codeSource?.toString().orEmpty()
-                            ProcessBuilder("sh", "-c", "sleep 1; rm -f \"$1\"; rm -rf \"$2\"", "aether-clean", path, cacheDir).start()
-                        }
-                        System.exit(0)
-                    }
-                }
-
-                traceCleanBanner = tr(
-                    "Кэши, временные файлы и аргументы запуска очищены.",
-                    "Temporary caches, logs, and launch flags cleaned."
-                )
-                refreshDiagnostics()
-            }.onFailure { err ->
-                traceCleanBanner = tr("Ошибка очистки: ${err.message}", "Cleanup failed: ${err.message}")
-            }
-        }
-    }
-
-    fun dismissTraceCleanBanner() {
+    fun dismissAllBanners() {
+        profileBanner = null
+        friendBanner = null
+        diagnosticBanner = null
+        configResetBanner = null
+        updateBanner = null
         traceCleanBanner = null
+        if (launchState is LaunchState.Error) launchState = LaunchState.Idle
+        if (injectState is InjectState.Error) injectState = InjectState.Idle
     }
 
     fun close() {
         val hadPendingSave = settingsSaveJob?.isActive == true
         settingsSaveJob?.cancel()
+        autoInjectDelayJob?.cancel()
         if (hadPendingSave) {
             runCatching { LauncherStateStore.save(settings) }
         }
         scope.cancel()
     }
 
-    /**
-     * Deterministic preview data helper for headless Compose UI snapshot tests.
-     */
-    internal fun seedPreviewStateForTest(
-        screen: LoaderScreen,
-        darkMode: Boolean,
-        language: String = "RU"
-    ) {
-        settings = settings.copy(
-            darkMode = darkMode,
-            language = language,
-            seedColorHex = 0xFF7C5CFF,
-            paletteStyle = dev.aetherclient.launcher.core.model.PaletteStyleOption.TONAL_SPOT
-        )
-        currentScreen = screen
-        attachReady = true
-        payloadExists = true
-        payloadShaShort = "a4f91c2e8b03"
-        payloadSizeLabel = "3.42 MB"
-        instances = listOf(
-            GameInstanceInfo(
-                id = "fabric-1.21.11",
-                name = "Optimization 1.21.11",
-                launcherName = "PrismLauncher",
-                launcherBinary = "/usr/bin/prismlauncher",
-                instanceDirPath = "/home/user/.local/share/PrismLauncher/instances/fabric-1.21.11",
-                mcVersion = "1.21.11",
-                isFabric = true,
-                isCompatible = true
-            ),
-            GameInstanceInfo(
-                id = "vanilla-1.20.4",
-                name = "Survival 1.20.4",
-                launcherName = "FreesmLauncher",
-                launcherBinary = "/usr/bin/freesmlauncher",
-                instanceDirPath = "/home/user/.local/share/FreesmLauncher/instances/vanilla-1.20.4",
-                mcVersion = "1.20.4",
-                isFabric = false,
-                isCompatible = false
-            )
-        )
-        processes = listOf(
-            JvmProcessInfo(
-                pid = "48210",
-                displayName = "net.fabricmc.loader.impl.launch.knot.KnotClient",
-                title = "Minecraft • Fabric",
-                subtitle = "PID 48210 • Optimization 1.21.11",
-                isMinecraft = true,
-                hasPreAgent = false,
-                mcVersion = "1.21.11",
-                isCompatible12111 = true
-            )
-        )
-        selectedPid = "48210"
-        actionMode = HomeActionMode.LAUNCH
-        activeProfileName = "visuals_clean"
-        profiles = listOf(
-            ClientProfileItem("visuals_clean", isActive = true, enabledCount = 19, modifiedLabel = "16.12 15:40"),
-            ClientProfileItem("minimal_fps", isActive = false, enabledCount = 8, modifiedLabel = "15.12 21:12"),
-            ClientProfileItem("client", isActive = false, enabledCount = 14, modifiedLabel = "16.12 15:40")
-        )
-        friends = listOf("KairoMC", "LuminaDev", "VortexPlay")
-        diagnosticChecks = listOf(
-            DiagnosticCheckItem("Java Runtime", "Java Runtime", "Java 21.0.5 (Eclipse Adoptium)", "Java 21.0.5 (Eclipse Adoptium)", ok = true),
-            DiagnosticCheckItem("Java Attach API (jdk.attach)", "Java Attach API (jdk.attach)", "Доступен для динамического инжекта", "Available for dynamic injection", ok = true),
-            DiagnosticCheckItem("Агент aether-agent.jar", "Payload aether-agent.jar", "3.42 MB · SHA-256: a4f91c2e8b03", "3.42 MB · SHA-256: a4f91c2e8b03", ok = true),
-            DiagnosticCheckItem("Сборки Fabric 1.21.11", "Fabric 1.21.11 Instances", "Совместимых: 1 из 2", "Compatible: 1 of 2", ok = true),
-            DiagnosticCheckItem("Процессы Minecraft", "Minecraft Processes", "Обнаружено: 1 (PID 48210)", "Detected: 1 (PID 48210)", ok = true)
-        )
-    }
-
-    private fun tr(ru: String, en: String): String =
-        if (settings.language.equals("EN", ignoreCase = true)) en else ru
-
-    private fun countEnabledModulesInConfig(file: Path): Int = runCatching {
-        val root = json.parseToJsonElement(Files.readString(file, StandardCharsets.UTF_8)).jsonObject
-        val mods = root["modules"]?.jsonObject ?: return@runCatching 0
-        mods.values.count { el ->
-            el.jsonObject["enabled"]?.jsonPrimitive?.contentOrNull?.equals("true", ignoreCase = true) == true
-        }
-    }.getOrDefault(0)
-
-    private fun readFriendsFile(): List<String> = runCatching {
-        val f = LauncherPaths.rootDir.resolve("friends.json")
-        if (!Files.isRegularFile(f)) return@runCatching emptyList()
-        val arr = json.parseToJsonElement(Files.readString(f, StandardCharsets.UTF_8)) as? JsonArray ?: return@runCatching emptyList()
-        arr.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
-            .distinctBy { it.lowercase() }
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-    }.getOrDefault(emptyList())
-
-    private fun writeFriendsFile(list: List<String>) {
-        val f = LauncherPaths.rootDir.resolve("friends.json")
-        val arr = JsonArray(list.map { JsonPrimitive(it) })
-        writeStringAtomically(f, json.encodeToString(JsonArray.serializer(), arr))
-    }
-
-    private fun writeStringAtomically(target: Path, content: String) {
-        target.parent?.let { Files.createDirectories(it) }
-        val tmp = target.resolveSibling("${target.fileName}.tmp")
-        Files.writeString(tmp, content, StandardCharsets.UTF_8)
-        runCatching {
-            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        }.getOrElse {
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
-        }
-    }
-
-    private fun deleteChildrenRecursively(dir: Path) {
-        if (!Files.exists(dir)) return
-        runCatching {
-            Files.walk(dir).use { walk ->
-                walk.sorted(Comparator.reverseOrder()).forEach { p ->
-                    if (p != dir) runCatching { Files.deleteIfExists(p) }
-                }
-            }
-        }
-    }
-
-    private fun deletePathRecursively(path: Path) {
-        if (!Files.exists(path)) return
-        runCatching {
-            if (Files.isDirectory(path)) {
-                Files.walk(path).use { walk ->
-                    walk.sorted(Comparator.reverseOrder()).forEach { p -> runCatching { Files.deleteIfExists(p) } }
-                }
-            } else {
-                Files.deleteIfExists(path)
-            }
-        }
-    }
-
-    private fun copyToClipboard(text: String): Boolean = runCatching {
-        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
-        true
-    }.getOrDefault(false)
-
-    private fun readFromClipboard(): String? = runCatching {
-        Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as? String
-    }.getOrNull()
+    private fun tr(ru: String, en: String): String = LauncherStrings.tr(isEnglish, ru, en)
 }

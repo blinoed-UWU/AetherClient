@@ -1,10 +1,11 @@
 package dev.aetherclient.launcher.core.storage
 
+import dev.aetherclient.launcher.core.io.FileIoUtils
 import dev.aetherclient.launcher.core.model.LoaderSettings
 import dev.aetherclient.launcher.core.platform.LauncherPaths
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.nio.file.Path
 
 object LauncherStateStore {
     val json = Json {
@@ -14,30 +15,21 @@ object LauncherStateStore {
     }
 
     @Synchronized
-    fun load(): LoaderSettings {
-        val file = LauncherPaths.stateFile
-        if (!Files.exists(file)) {
+    fun load(stateFile: Path = LauncherPaths.stateFile): LoaderSettings {
+        if (!Files.exists(stateFile)) {
             val initial = LoaderSettings()
-            runCatching { save(initial) }
+            runCatching { save(initial, stateFile) }
             return initial
         }
         return runCatching {
-            json.decodeFromString<LoaderSettings>(Files.readString(file))
+            json.decodeFromString<LoaderSettings>(Files.readString(stateFile))
         }.getOrElse {
             LoaderSettings()
         }
     }
 
     @Synchronized
-    fun save(settings: LoaderSettings) {
-        Files.createDirectories(LauncherPaths.rootDir)
-        val file = LauncherPaths.stateFile
-        val tmp = file.resolveSibling("loader_settings.json.tmp")
-        Files.writeString(tmp, json.encodeToString(settings))
-        runCatching {
-            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        }.getOrElse {
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING)
-        }
+    fun save(settings: LoaderSettings, stateFile: Path = LauncherPaths.stateFile) {
+        FileIoUtils.writeStringAtomically(stateFile, json.encodeToString(settings))
     }
 }

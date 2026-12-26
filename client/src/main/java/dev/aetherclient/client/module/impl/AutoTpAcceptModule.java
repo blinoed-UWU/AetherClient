@@ -19,19 +19,30 @@ import java.util.Locale;
  */
 public final class AutoTpAcceptModule extends Module {
     public final BooleanSetting onlyFriends = addSetting(
-            new BooleanSetting("only_friends", "Только от друзей", true).withEn("Only Friends")
+            new BooleanSetting("only_friends", "Только от друзей", true)
+                    .<BooleanSetting>withEn("Only Friends")
+                    .<BooleanSetting>withGroup("Фильтры", "Filters")
+                    .<BooleanSetting>withDesc("Принимает запросы только от игроков из списка друзей", "Accepts teleport requests strictly from players on your Friends list")
     );
     public final NumberSetting delayMs = addSetting(
-            new NumberSetting("delay", "Задержка принятия (мс)", 500.0, 0.0, 3000.0, 100.0).withEn("Accept Delay")
+            new NumberSetting("delay", "Задержка принятия (мс)", 500.0, 0.0, 3000.0, 100.0)
+                    .<NumberSetting>withEn("Accept Delay")
+                    .<NumberSetting>withGroup("Поведение", "Behavior")
     );
     public final ModeSetting command = addSetting(
-            new ModeSetting("command", "Команда", "/tpaccept", "/tpaccept", "/tpyes", "/call accept").withEn("Command")
+            new ModeSetting("command", "Команда", "/tpaccept", "/tpaccept", "/tpyes", "/call accept")
+                    .<ModeSetting>withEn("Command")
+                    .<ModeSetting>withGroup("Поведение", "Behavior")
     );
     public final BooleanSetting notify = addSetting(
-            new BooleanSetting("notify", "Уведомление в тост", true).withEn("Show Toast")
+            new BooleanSetting("notify", "Уведомление в тост", true)
+                    .<BooleanSetting>withEn("Show Toast")
+                    .<BooleanSetting>withGroup("Оповещение", "Feedback")
     );
     public final BooleanSetting playSound = addSetting(
-            new BooleanSetting("sound", "Звуковой эффект", true).withEn("Play Sound")
+            new BooleanSetting("sound", "Звуковой эффект", true)
+                    .<BooleanSetting>withEn("Play Sound")
+                    .<BooleanSetting>withGroup("Оповещение", "Feedback")
     );
 
     private String lastAcceptedMsg = "";
@@ -93,6 +104,7 @@ public final class AutoTpAcceptModule extends Module {
                 }
             }
             mc.execute(() -> {
+                if (!isEnabled()) return;
                 if (mc.player != null && mc.getNetworkHandler() != null) {
                     String cleanCmd = cmd.startsWith("/") ? cmd.substring(1) : cmd;
                     mc.getNetworkHandler().sendChatCommand(cleanCmd);

@@ -17,6 +17,11 @@ public final class BooleanSetting extends Setting<Boolean> {
     }
 
     @Override
+    public boolean isModified() {
+        return isEnabled() != Boolean.TRUE.equals(getDefaultValue());
+    }
+
+    @Override
     public void resetToDefault() {
         super.resetToDefault();
         animProgress = isEnabled() ? 1f : 0f;

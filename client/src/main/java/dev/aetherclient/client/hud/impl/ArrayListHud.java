@@ -1,5 +1,6 @@
 package dev.aetherclient.client.hud.impl;
 
+import dev.aetherclient.client.AetherClientMain;
 import dev.aetherclient.client.hud.HudElement;
 import dev.aetherclient.client.module.Category;
 import dev.aetherclient.client.module.Module;
@@ -16,8 +17,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Animated active-module list using primitive zero-allocation sorting, lightweight HUD glass,
- * and optional hiding of system/HUD modules so the list stays clean and minimalist.
+ * Animated active-module list using frame-deduplicated toggle transitions, primitive zero-allocation
+ * sorting, lightweight HUD glass, and optional hiding of system/HUD modules.
  */
 public final class ArrayListHud extends HudElement {
     private final ModuleManager moduleManager;
@@ -26,6 +27,7 @@ public final class ArrayListHud extends HudElement {
     private final List<Module> scratchItems = new ArrayList<>();
     private final List<Module> sortedScratch = new ArrayList<>();
     private float[] scratchWidths = new float[32];
+    private float[] scratchNameWidths = new float[32];
     private int[] orderScratch = new int[32];
 
     public ArrayListHud(ModuleManager moduleManager, HudModule hudModule) {
@@ -94,12 +96,12 @@ public final class ArrayListHud extends HudElement {
             float x, float y, float screenW, float screenH, boolean editMode, float dt
     ) {
         long vg = engine.handle();
+        long frameId = AetherClientMain.getCurrentFrameId();
         List<Module> items = this.scratchItems;
         items.clear();
         for (Module m : moduleManager.getModules()) {
             if (!isListed(m)) continue;
-            float target = m.isEnabled() ? 1f : 0f;
-            m.toggleAnim += (target - m.toggleAnim) * Math.min(1f, dt * 14f);
+            m.stepToggleAnim(frameId, dt, 14f);
             if (m.toggleAnim > 0.02f || (editMode && items.size() < 2)) {
                 items.add(m);
             }
@@ -113,12 +115,22 @@ public final class ArrayListHud extends HudElement {
 
         int n = items.size();
         if (scratchWidths.length < n) {
-            scratchWidths = new float[n * 2];
-            orderScratch = new int[n * 2];
+            int cap = Math.max(32, n * 2);
+            scratchWidths = new float[cap];
+            scratchNameWidths = new float[cap];
+            orderScratch = new int[cap];
         }
         for (int i = 0; i < n; i++) {
+            Module m = items.get(i);
             orderScratch[i] = i;
-            scratchWidths[i] = measureModuleWidth(vg, items.get(i));
+            float nameW = Render2D.measureTextBold(vg, m.getName(), 10.2f);
+            scratchNameWidths[i] = nameW;
+            String suffix = m.getDisplaySuffix();
+            float totalW = nameW + 18f;
+            if (!suffix.isEmpty()) {
+                totalW += 5f + Render2D.measureText(vg, suffix, 9.4f);
+            }
+            scratchWidths[i] = totalW;
         }
         // Primitive insertion sort descending by width (zero allocations)
         for (int i = 1; i < n; i++) {
@@ -133,7 +145,9 @@ public final class ArrayListHud extends HudElement {
         }
         List<Module> sorted = this.sortedScratch;
         sorted.clear();
-        for (int i = 0; i < n; i++) sorted.add(items.get(orderScratch[i]));
+        for (int i = 0; i < n; i++) {
+            sorted.add(items.get(orderScratch[i]));
+        }
 
         float maxW = 0f;
         float totalH = 0f;
@@ -152,9 +166,11 @@ public final class ArrayListHud extends HudElement {
         float curY = y;
 
         for (int i = 0; i < n; i++) {
+            int origIdx = orderScratch[i];
             Module m = sorted.get(i);
             float anim = editMode ? Math.max(0.75f, m.toggleAnim) : m.toggleAnim;
-            float w = scratchWidths[orderScratch[i]];
+            float w = scratchWidths[origIdx];
+            float nameW = scratchNameWidths[origIdx];
             float rowX = alignRight ? (x + width - w) : x;
             float slideOffset = alignRight ? (1f - anim) * 14f : -(1f - anim) * 14f;
 
@@ -171,7 +187,6 @@ public final class ArrayListHud extends HudElement {
             Render2D.drawTextBold(vg, m.getName(), textX, curY + rowH * 0.5f + 0.5f, 10.2f,
                     palette.onSurface, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
             if (!suffix.isEmpty()) {
-                float nameW = Render2D.measureTextBold(vg, m.getName(), 10.2f);
                 Render2D.drawText(vg, suffix, textX + nameW + 5f, curY + rowH * 0.5f + 0.5f, 9.4f,
                         palette.onSurfaceVariant, NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
             }

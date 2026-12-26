@@ -4,14 +4,26 @@ import dev.aetherclient.client.i18n.I18n;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.Locale;
+import java.util.Objects;
 
 public final class KeybindSetting extends Setting<Integer> {
     public KeybindSetting(String id, String name, int defaultKey) {
         super(id, name, defaultKey);
     }
 
+    @Override
+    public boolean isModified() {
+        return !Objects.equals(getValue(), getDefaultValue());
+    }
+
+    @Override
+    public void resetToDefault() {
+        super.resetToDefault();
+    }
+
     public String getKeyLabel() {
-        int key = getValue();
+        Integer raw = getValue();
+        int key = raw != null ? raw : GLFW.GLFW_KEY_UNKNOWN;
         if (key == GLFW.GLFW_KEY_UNKNOWN || key == 0) {
             return I18n.tr("Нет", "None");
         }

@@ -10,6 +10,7 @@ import net.minecraft.client.MinecraftClient;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 3D Waypoints with persistent storage, multi-death history, Nether<->Overworld 8:1
@@ -41,21 +42,58 @@ public final class WaypointsModule extends Module {
         }
     }
 
-    public final BooleanSetting autoDeathWaypoint = addSetting(new BooleanSetting("auto_death", "Авто-метка смерти", true).withEn("Auto Death Waypoint"));
+    public final BooleanSetting autoDeathWaypoint = addSetting(
+            new BooleanSetting("auto_death", "Авто-метка смерти", true)
+                    .<BooleanSetting>withEn("Auto Death Waypoint")
+                    .<BooleanSetting>withGroup("Смерти и миры", "Deaths & Worlds")
+    );
     public final NumberSetting maxDeathPoints = addSetting(
             new NumberSetting("max_deaths", "История смертей", 3.0, 1.0, 5.0, 1.0)
-                    .<NumberSetting>withEn("Death History Limit").visibleIf(autoDeathWaypoint::isEnabled)
+                    .<NumberSetting>withEn("Death History Limit")
+                    .<NumberSetting>withGroup("Смерти и миры", "Deaths & Worlds")
+                    .visibleIf(autoDeathWaypoint::isEnabled)
     );
-    public final BooleanSetting netherConversion = addSetting(new BooleanSetting("nether_conv", "Перевод Незер <-> Мир (8:1)", true).withEn("Nether 8:1 Conversion"));
-    public final BooleanSetting showBeam = addSetting(new BooleanSetting("beam", "Световой луч", true).withEn("Vertical Beam"));
-    public final BooleanSetting showDistance = addSetting(new BooleanSetting("distance", "Показывать дистанцию", true).withEn("Show Distance"));
+    public final BooleanSetting netherConversion = addSetting(
+            new BooleanSetting("nether_conv", "Перевод Незер <-> Мир (8:1)", true)
+                    .<BooleanSetting>withEn("Nether 8:1 Conversion")
+                    .<BooleanSetting>withGroup("Смерти и миры", "Deaths & Worlds")
+    );
+    public final BooleanSetting showBeam = addSetting(
+            new BooleanSetting("beam", "Световой луч", true)
+                    .<BooleanSetting>withEn("Vertical Beam")
+                    .<BooleanSetting>withGroup("Отображение", "Visuals")
+    );
+    public final BooleanSetting showDistance = addSetting(
+            new BooleanSetting("distance", "Показывать дистанцию", true)
+                    .<BooleanSetting>withEn("Show Distance")
+                    .<BooleanSetting>withGroup("Отображение", "Visuals")
+    );
     public final ModeSetting style = addSetting(
-            new ModeSetting("style", "Стиль маркера", "Ромб", "Ромб", "Кольцо", "Маяк").withEn("Marker Style")
+            new ModeSetting("style", "Стиль маркера", "Ромб", "Ромб", "Кольцо", "Маяк")
+                    .withEnOptions("Diamond", "Ring", "Beacon")
+                    .<ModeSetting>withEn("Marker Style")
+                    .<ModeSetting>withGroup("Отображение", "Visuals")
     );
-    public final ColorSetting color = addSetting(new ColorSetting("color", "Цвет меток", 0xFF38BDF8).withEn("Waypoint Color"));
-    public final ColorSetting deathColor = addSetting(new ColorSetting("death_color", "Цвет метки смерти", 0xFFF43F5E).withEn("Death Color"));
-    public final NumberSetting maxDistance = addSetting(new NumberSetting("max_dist", "Макс. дистанция", 500.0, 32.0, 2000.0, 16.0).withEn("Max Distance"));
-    public final NumberSetting scale = addSetting(new NumberSetting("scale", "Масштаб", 1.0, 0.6, 2.0, 0.1).withEn("Scale"));
+    public final ColorSetting color = addSetting(
+            new ColorSetting("color", "Цвет меток", 0xFF38BDF8)
+                    .<ColorSetting>withEn("Waypoint Color")
+                    .<ColorSetting>withGroup("Цвета и масштаб", "Colors & Scale")
+    );
+    public final ColorSetting deathColor = addSetting(
+            new ColorSetting("death_color", "Цвет метки смерти", 0xFFF43F5E)
+                    .<ColorSetting>withEn("Death Color")
+                    .<ColorSetting>withGroup("Цвета и масштаб", "Colors & Scale")
+    );
+    public final NumberSetting maxDistance = addSetting(
+            new NumberSetting("max_dist", "Макс. дистанция", 500.0, 32.0, 2000.0, 16.0)
+                    .<NumberSetting>withEn("Max Distance")
+                    .<NumberSetting>withGroup("Цвета и масштаб", "Colors & Scale")
+    );
+    public final NumberSetting scale = addSetting(
+            new NumberSetting("scale", "Масштаб", 1.0, 0.6, 2.0, 0.1)
+                    .<NumberSetting>withEn("Scale")
+                    .<NumberSetting>withGroup("Цвета и масштаб", "Colors & Scale")
+    );
 
     private final List<Waypoint> waypoints = new ArrayList<>();
     private boolean wasAlive = true;
@@ -78,12 +116,13 @@ public final class WaypointsModule extends Module {
         if (mc == null) return "global";
         try {
             if (mc.getCurrentServerEntry() != null && mc.getCurrentServerEntry().address != null) {
-                return "srv:" + mc.getCurrentServerEntry().address.toLowerCase(java.util.Locale.ROOT);
+                return "srv:" + mc.getCurrentServerEntry().address.toLowerCase(Locale.ROOT);
             }
             if (mc.isIntegratedServerRunning() && mc.getServer() != null) {
                 return "sp:" + mc.getServer().getSaveProperties().getLevelName();
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        }
         return "global";
     }
 
@@ -130,6 +169,49 @@ public final class WaypointsModule extends Module {
         }
     }
 
+    /**
+     * Records a death waypoint using strictly monotonically increasing numbering so rotating
+     * out old death points at {@link #maxDeathPoints} never collides with an existing label.
+     */
+    public void recordDeathWaypoint(double x, double y, double z, String dimension, String worldKey) {
+        String key = (worldKey == null || worldKey.isBlank()) ? "global" : worldKey;
+        int limit = Math.max(1, (int) Math.round(maxDeathPoints.getValue()));
+
+        List<Integer> deathIndices = new ArrayList<>();
+        int maxNum = 0;
+        for (int i = 0; i < waypoints.size(); i++) {
+            Waypoint w = waypoints.get(i);
+            if (isDeathLabel(w.name) && w.worldKey.equals(key)) {
+                deathIndices.add(i);
+                maxNum = Math.max(maxNum, parseDeathNumber(w.name));
+            }
+        }
+
+        // Remove oldest death waypoints until room exists for the new entry
+        int excess = deathIndices.size() - (limit - 1);
+        for (int r = 0; r < excess && r < deathIndices.size(); r++) {
+            waypoints.remove(deathIndices.get(r) - r);
+        }
+
+        String label = limit == 1 ? "Death" : ("Death #" + (maxNum + 1));
+        addWaypoint(label, x, y, z, deathColor.getValue(), dimension, key);
+    }
+
+    private static boolean isDeathLabel(String name) {
+        return name != null && ("Death".equals(name) || name.startsWith("Death #"));
+    }
+
+    private static int parseDeathNumber(String name) {
+        if ("Death".equals(name)) return 1;
+        if (name != null && name.startsWith("Death #")) {
+            try {
+                return Integer.parseInt(name.substring("Death #".length()).trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return 0;
+    }
+
     @Override
     public void onTick(MinecraftClient mc) {
         if (mc == null || mc.player == null || mc.world == null) {
@@ -140,24 +222,7 @@ public final class WaypointsModule extends Module {
         if (wasAlive && !alive && autoDeathWaypoint.isEnabled()) {
             String dim = mc.world.getRegistryKey().getValue().toString();
             String worldKey = resolveCurrentWorldKey(mc);
-            int limit = Math.max(1, (int) Math.round(maxDeathPoints.getValue()));
-            int existingDeaths = 0;
-            for (Waypoint w : waypoints) {
-                if (w.name.startsWith("Death") && w.worldKey.equals(worldKey)) {
-                    existingDeaths++;
-                }
-            }
-            if (existingDeaths >= limit) {
-                for (int i = 0; i < waypoints.size(); i++) {
-                    Waypoint w = waypoints.get(i);
-                    if (w.name.startsWith("Death") && w.worldKey.equals(worldKey)) {
-                        waypoints.remove(i);
-                        break;
-                    }
-                }
-            }
-            String label = limit == 1 ? "Death" : ("Death #" + (existingDeaths + 1));
-            addWaypoint(label, mc.player.getX(), mc.player.getY() + 1.0, mc.player.getZ(), deathColor.getValue(), dim, worldKey);
+            recordDeathWaypoint(mc.player.getX(), mc.player.getY() + 1.0, mc.player.getZ(), dim, worldKey);
         }
         wasAlive = alive;
     }

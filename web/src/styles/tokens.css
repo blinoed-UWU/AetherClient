@@ -1,0 +1,93 @@
+/* AetherClient Web Platform — Design Tokens & Glass Material System */
+
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
+  --font-display: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  --font-ui: 'Manrope', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Dynamic palette driven live by useAetherStore */
+  --aether-accent: #7c5cff;
+  --aether-secondary: #c084fc;
+  --aether-accent-rgb: 124, 92, 255;
+  --aether-secondary-rgb: 192, 132, 252;
+  --aether-on-accent: #ffffff;
+
+  --aether-blur: 14px;
+  --aether-opacity: 0.72;
+  --aether-radius: 14px;
+
+  /* Obsidian dark surfaces (default) */
+  --bg-canvas: #090b12;
+  --bg-elevated: #0f121b;
+  --bg-surface: rgba(15, 18, 28, 0.76);
+  --bg-surface-strong: rgba(18, 22, 34, 0.88);
+  --bg-card: rgba(255, 255, 255, 0.04);
+  --bg-card-hover: rgba(255, 255, 255, 0.075);
+  --bg-control: rgba(255, 255, 255, 0.065);
+
+  --fg-primary: #f2f4fa;
+  --fg-secondary: #a1a9bd;
+  --fg-muted: #768099;
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --specular-top: rgba(255, 255, 255, 0.16);
+  --shadow-glass: 0 24px 64px rgba(0, 0, 0, 0.52), 0 4px 16px rgba(0, 0, 0, 0.28);
+
+  --semantic-success: #34d399;
+  --semantic-success-bg: rgba(52, 211, 153, 0.14);
+  --semantic-warning: #fbbf24;
+  --semantic-warning-bg: rgba(251, 191, 36, 0.14);
+  --semantic-danger: #fb7185;
+  --semantic-danger-bg: rgba(251, 113, 133, 0.14);
+
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --bg-canvas: #eef0f6;
+  --bg-elevated: #f8f9fc;
+  --bg-surface: rgba(252, 253, 255, 0.82);
+  --bg-surface-strong: rgba(255, 255, 255, 0.94);
+  --bg-card: rgba(255, 255, 255, 0.72);
+  --bg-card-hover: rgba(255, 255, 255, 0.92);
+  --bg-control: rgba(15, 23, 42, 0.055);
+
+  --fg-primary: #101420;
+  --fg-secondary: #4a5368;
+  --fg-muted: #667085;
+
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.15);
+  --specular-top: rgba(255, 255, 255, 0.85);
+  --shadow-glass: 0 20px 56px rgba(15, 23, 42, 0.12), 0 4px 12px rgba(15, 23, 42, 0.06);
+
+  --semantic-success: #047857;
+  --semantic-success-bg: rgba(5, 150, 105, 0.12);
+  --semantic-warning: #b45309;
+  --semantic-warning-bg: rgba(217, 119, 6, 0.13);
+  --semantic-danger: #be123c;
+  --semantic-danger-bg: rgba(225, 29, 72, 0.11);
+
+  color-scheme: light;
+}
+
+:root[data-material='frosted_matte'] {
+  --bg-surface: rgba(16, 19, 29, 0.88);
+}
+
+:root[data-theme='light'][data-material='frosted_matte'] {
+  --bg-surface: rgba(250, 251, 254, 0.93);
+}
+
+:root[data-material='oled_dark'] {
+  --bg-surface: rgba(6, 7, 11, 0.94);
+  --bg-surface-strong: rgba(8, 9, 14, 0.98);
+}
+
+:root[data-theme='light'][data-material='oled_dark'] {
+  --bg-surface: rgba(255, 255, 255, 0.97);
+}

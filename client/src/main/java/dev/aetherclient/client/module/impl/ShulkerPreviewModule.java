@@ -21,6 +21,7 @@ import net.minecraft.util.collection.DefaultedList;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Interactive 3x9 container preview rendered natively inside HandledScreen.drawMouseoverTooltip
@@ -28,14 +29,47 @@ import java.util.List;
  */
 public final class ShulkerPreviewModule extends Module {
     public final ModeSetting style = addSetting(
-            new ModeSetting("style", "Стиль окна", "Стекло", "Стекло", "Темная тема", "Компакт").withEn("Preview Style")
+            new ModeSetting("style", "Стиль окна", "Стекло",
+                    "Стекло", "Темная тема", "Компакт")
+                    .withEnOptions("Glass", "Dark Theme", "Compact")
+                    .<ModeSetting>withEn("Preview Style")
+                    .<ModeSetting>withGroup("Внешний вид", "Appearance")
     );
-    public final BooleanSetting showItemCounts = addSetting(new BooleanSetting("show_counts", "Количество предметов", true).withEn("Show Stack Counts"));
-    public final BooleanSetting showDurability = addSetting(new BooleanSetting("durability", "Полоска прочности", true).withEn("Show Durability"));
-    public final BooleanSetting showEmptySlots = addSetting(new BooleanSetting("empty_slots", "Сетка пустых слотов", true).withEn("Show Empty Slots"));
-    public final NumberSetting scale = addSetting(new NumberSetting("scale", "Масштаб тултипа", 1.0, 0.7, 1.6, 0.05).withEn("Tooltip Scale"));
-    public final ColorSetting accentColor = addSetting(new ColorSetting("accent", "Акцентный цвет", 0xFF7C5CFF).withEn("Accent Color"));
-    public final BooleanSetting blur = addSetting(new BooleanSetting("blur", "Размытие фона", true).withEn("Blur Background"));
+    public final NumberSetting scale = addSetting(
+            new NumberSetting("scale", "Масштаб тултипа", 1.0, 0.7, 1.6, 0.05)
+                    .<NumberSetting>withEn("Tooltip Scale")
+                    .<NumberSetting>withGroup("Внешний вид", "Appearance")
+    );
+    public final ColorSetting accentColor = addSetting(
+            new ColorSetting("accent", "Акцентный цвет", 0xFF7C5CFF)
+                    .<ColorSetting>withEn("Accent Color")
+                    .<ColorSetting>withGroup("Внешний вид", "Appearance")
+    );
+    public final BooleanSetting blur = addSetting(
+            new BooleanSetting("blur", "Размытие фона", true)
+                    .<BooleanSetting>withEn("Blur Background")
+                    .<BooleanSetting>withGroup("Внешний вид", "Appearance")
+    );
+    public final BooleanSetting showItemCounts = addSetting(
+            new BooleanSetting("show_counts", "Количество предметов", true)
+                    .<BooleanSetting>withEn("Show Stack Counts")
+                    .<BooleanSetting>withGroup("Содержимое", "Content")
+    );
+    public final BooleanSetting showDurability = addSetting(
+            new BooleanSetting("durability", "Полоска прочности", true)
+                    .<BooleanSetting>withEn("Show Durability")
+                    .<BooleanSetting>withGroup("Содержимое", "Content")
+    );
+    public final BooleanSetting showEmptySlots = addSetting(
+            new BooleanSetting("empty_slots", "Сетка пустых слотов", true)
+                    .<BooleanSetting>withEn("Show Empty Slots")
+                    .<BooleanSetting>withGroup("Содержимое", "Content")
+    );
+    public final BooleanSetting showTotalStacks = addSetting(
+            new BooleanSetting("total_stacks", "Счётчик занятых слотов", true)
+                    .<BooleanSetting>withEn("Show Filled Count")
+                    .<BooleanSetting>withGroup("Содержимое", "Content")
+    );
 
     private DefaultedList<ItemStack> cachedEnderChest;
     private boolean hasCachedEnderChest = false;
@@ -61,7 +95,7 @@ public final class ShulkerPreviewModule extends Module {
         if (mc.player.currentScreenHandler instanceof GenericContainerScreenHandler gch
                 && gch.getRows() == 3
                 && mc.currentScreen != null) {
-            String title = mc.currentScreen.getTitle().getString().toLowerCase(java.util.Locale.ROOT);
+            String title = mc.currentScreen.getTitle().getString().toLowerCase(Locale.ROOT);
             if (title.contains("ender") || title.contains("эндер")) {
                 for (int i = 0; i < 27 && i < gch.slots.size(); i++) {
                     getEnderChestCache().set(i, gch.getSlot(i).getStack().copy());
@@ -93,36 +127,58 @@ public final class ShulkerPreviewModule extends Module {
         if (totalSlots == 0) return false;
         int rows = Math.max(1, (totalSlots + cols - 1) / cols);
 
+        int filledCount = 0;
+        for (ItemStack st : items) {
+            if (!st.isEmpty()) filledCount++;
+        }
+
         int cell = compact ? 16 : 18;
         int pad = 6;
         int headerH = 14;
         int cardW = pad * 2 + cols * cell;
         int cardH = pad * 2 + headerH + rows * cell;
 
+        float sc = Math.max(0.7f, Math.min(1.6f, scale.asFloat()));
+        int scaledW = Math.round(cardW * sc);
+        int scaledH = Math.round(cardH * sc);
+
         int sw = mc.getWindow().getScaledWidth();
         int sh = mc.getWindow().getScaledHeight();
         int drawX = mouseX + 12;
-        int drawY = mouseY - cardH / 2;
-        if (drawX + cardW > sw - 6) drawX = Math.max(6, mouseX - cardW - 12);
-        if (drawY + cardH > sh - 6) drawY = Math.max(6, sh - cardH - 6);
+        int drawY = mouseY - scaledH / 2;
+        if (drawX + scaledW > sw - 6) drawX = Math.max(6, mouseX - scaledW - 12);
+        if (drawY + scaledH > sh - 6) drawY = Math.max(6, sh - scaledH - 6);
         if (drawY < 6) drawY = 6;
 
         int bgCol = "Темная тема".equals(style.getValue()) ? 0xEE0F1117 : (blur.isEnabled() ? 0xDC14161F : 0xF014161F);
         int borderCol = (0x88 << 24) | (accentColor.getValue() & 0xFFFFFF);
         int slotBg = 0x26FFFFFF;
 
-        ctx.fill(drawX, drawY, drawX + cardW, drawY + cardH, bgCol);
-        ctx.fill(drawX, drawY, drawX + cardW, drawY + 1, borderCol);
-        ctx.fill(drawX, drawY + cardH - 1, drawX + cardW, drawY + cardH, borderCol);
-        ctx.fill(drawX, drawY, drawX + 1, drawY + cardH, borderCol);
-        ctx.fill(drawX + cardW - 1, drawY, drawX + cardW, drawY + cardH, borderCol);
+        ctx.getMatrices().pushMatrix();
+        ctx.getMatrices().translate(drawX, drawY);
+        if (Math.abs(sc - 1.0f) > 0.005f) {
+            ctx.getMatrices().scale(sc, sc);
+        }
+
+        ctx.fill(0, 0, cardW, cardH, bgCol);
+        ctx.fill(0, 0, cardW, 1, borderCol);
+        ctx.fill(0, cardH - 1, cardW, cardH, borderCol);
+        ctx.fill(0, 0, 1, cardH, borderCol);
+        ctx.fill(cardW - 1, 0, cardW, cardH, borderCol);
 
         String title = hovered.getName().getString();
-        if (title.length() > 24) title = title.substring(0, 23) + "...";
-        ctx.drawTextWithShadow(mc.textRenderer, title, drawX + pad, drawY + 4, 0xFFF4F4F7);
+        if (title.length() > 22) title = title.substring(0, 21) + "...";
+        ctx.drawTextWithShadow(mc.textRenderer, title, pad, 4, 0xFFF4F4F7);
+        if (showTotalStacks.isEnabled()) {
+            String badge = filledCount + "/" + totalSlots;
+            int bw = mc.textRenderer.getWidth(badge);
+            ctx.drawTextWithShadow(mc.textRenderer, badge, cardW - pad - bw, 4, 0xFFA3A6B5);
+        }
 
-        int gridX = drawX + pad;
-        int gridY = drawY + pad + headerH;
+        int gridX = pad;
+        int gridY = pad + headerH;
+        boolean drawCounts = showItemCounts.isEnabled();
+        boolean drawDur = showDurability.isEnabled();
         for (int i = 0; i < totalSlots; i++) {
             int c = i % cols;
             int r = i / cols;
@@ -134,14 +190,20 @@ public final class ShulkerPreviewModule extends Module {
             }
             if (!st.isEmpty()) {
                 ctx.drawItem(st, sx + 1, sy + 1);
-                if (showItemCounts.isEnabled() || showDurability.isEnabled()) {
-                    String countOverride = (showItemCounts.isEnabled() && st.getCount() > 1)
+                if (drawDur) {
+                    String countOverride = (drawCounts && st.getCount() > 1)
                             ? Integer.toString(st.getCount())
                             : "";
                     ctx.drawStackOverlay(mc.textRenderer, st, sx + 1, sy + 1, countOverride);
+                } else if (drawCounts && st.getCount() > 1) {
+                    // Render ONLY stack count without vanilla durability bar
+                    String countStr = Integer.toString(st.getCount());
+                    int cw = mc.textRenderer.getWidth(countStr);
+                    ctx.drawTextWithShadow(mc.textRenderer, countStr, sx + cell - cw - 1, sy + cell - 8, 0xFFFFFFFF);
                 }
             }
         }
+        ctx.getMatrices().popMatrix();
         return true;
     }
 
@@ -185,7 +247,8 @@ public final class ShulkerPreviewModule extends Module {
                         f.setAccessible(true);
                         focusedSlotField = f;
                         break;
-                    } catch (NoSuchFieldException ignored) {}
+                    } catch (NoSuchFieldException ignored) {
+                    }
                 }
                 cur = cur.getSuperclass();
             }

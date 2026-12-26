@@ -1,6 +1,8 @@
 package dev.aetherclient.launcher.core.bootstrap
 
+import dev.aetherclient.launcher.core.i18n.LauncherStrings
 import dev.aetherclient.launcher.core.inject.JvmInjector
+import dev.aetherclient.launcher.core.io.FileIoUtils
 import dev.aetherclient.launcher.core.model.BootstrapState
 import dev.aetherclient.launcher.core.platform.HashUtils
 import dev.aetherclient.launcher.core.platform.LauncherPaths
@@ -13,10 +15,19 @@ import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
 
+data class PayloadTelemetry(
+    val path: Path,
+    val exists: Boolean,
+    val shaShort: String,
+    val sizeLabel: String
+)
+
 data class BootstrapResult(
     val attachReady: Boolean,
     val payloadPath: Path,
-    val payloadExists: Boolean
+    val payloadExists: Boolean,
+    val payloadShaShort: String,
+    val payloadSizeLabel: String
 )
 
 object LoaderBootstrapper {
@@ -29,26 +40,78 @@ object LoaderBootstrapper {
 
     suspend fun runBootstrap(
         customAgentPath: String,
+        isEnglish: Boolean = false,
         onStep: (BootstrapState) -> Unit
     ): BootstrapResult = withContext(Dispatchers.IO) {
-        onStep(BootstrapState("Инициализация", "Подготовка рабочей директории и конфигурации...", 0.25f))
+        onStep(
+            BootstrapState(
+                stepTitle = LauncherStrings.tr(isEnglish, "Инициализация", "Initializing"),
+                stepDetail = LauncherStrings.tr(isEnglish, "Подготовка рабочей директории и конфигурации...", "Preparing workspace directories and settings..."),
+                progress = 0.25f
+            )
+        )
         Files.createDirectories(LauncherPaths.rootDir)
         Files.createDirectories(LauncherPaths.payloadsDir)
 
-        onStep(BootstrapState("Проверка среды", "Проверка Java Attach API (jdk.attach)...", 0.55f))
+        onStep(
+            BootstrapState(
+                stepTitle = LauncherStrings.tr(isEnglish, "Проверка среды", "Checking Runtime"),
+                stepDetail = LauncherStrings.tr(isEnglish, "Проверка Java Attach API (jdk.attach)...", "Verifying Java Attach API (jdk.attach)..."),
+                progress = 0.55f
+            )
+        )
         val attachReady = JvmInjector.isAttachAvailable()
 
-        onStep(BootstrapState("Подготовка агента", "Проверка целостности AetherClient payload (SHA-256)...", 0.82f))
-        val resolvedPayload = resolvePayloadPath(customAgentPath)
-        val payloadExists = Files.isRegularFile(resolvedPayload)
+        onStep(
+            BootstrapState(
+                stepTitle = LauncherStrings.tr(isEnglish, "Подготовка агента", "Preparing Agent"),
+                stepDetail = LauncherStrings.tr(isEnglish, "Проверка целостности AetherClient payload (SHA-256)...", "Verifying AetherClient agent payload (SHA-256)..."),
+                progress = 0.82f
+            )
+        )
+        val telemetry = computePayloadTelemetry(customAgentPath)
 
-        onStep(BootstrapState("Поиск игры", "Сканирование сборок и запущенных процессов Minecraft...", 1.0f))
+        onStep(
+            BootstrapState(
+                stepTitle = LauncherStrings.tr(isEnglish, "Поиск игры", "Scanning Game"),
+                stepDetail = LauncherStrings.tr(isEnglish, "Сканирование сборок и запущенных процессов Minecraft...", "Scanning instances and running Minecraft processes..."),
+                progress = 1.0f
+            )
+        )
 
         BootstrapResult(
             attachReady = attachReady,
-            payloadPath = resolvedPayload,
-            payloadExists = payloadExists
+            payloadPath = telemetry.path,
+            payloadExists = telemetry.exists,
+            payloadShaShort = telemetry.shaShort,
+            payloadSizeLabel = telemetry.sizeLabel
         )
+    }
+
+    fun computePayloadTelemetry(customAgentPath: String): PayloadTelemetry {
+        val resolved = resolvePayloadPath(customAgentPath)
+        val exists = Files.isRegularFile(resolved)
+        val sha = if (exists) runCatching { HashUtils.sha256(resolved).take(12) }.getOrDefault("?") else "—"
+        val size = if (exists) {
+            val bytes = runCatching { Files.size(resolved) }.getOrDefault(-1L)
+            FileIoUtils.formatFileSize(bytes)
+        } else {
+            "—"
+        }
+        return PayloadTelemetry(
+            path = resolved,
+            exists = exists,
+            shaShort = sha,
+            sizeLabel = size
+        )
+    }
+
+    fun forceReextractEmbeddedAgent(): PayloadTelemetry {
+        isExtracted = false
+        val target = LauncherPaths.payloadsDir.resolve("aether-agent.jar")
+        runCatching { Files.deleteIfExists(target) }
+        extractEmbeddedAgentIfNeeded(target)
+        return computePayloadTelemetry("")
     }
 
     fun resolvePayloadPath(customAgentPath: String): Path {

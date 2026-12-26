@@ -9,6 +9,7 @@ import dev.aetherclient.client.theme.AetherPalette;
 import org.lwjgl.nanovg.NanoVG;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -73,6 +74,18 @@ public final class ToastManager {
         return !toasts.isEmpty();
     }
 
+    public static boolean isTopPosition(String position) {
+        if (position == null) return true;
+        String lower = position.toLowerCase(Locale.ROOT);
+        return lower.contains("верх") || lower.contains("top");
+    }
+
+    public static boolean isRightPosition(String position) {
+        if (position == null) return true;
+        String lower = position.toLowerCase(Locale.ROOT);
+        return lower.contains("прав") || lower.contains("right");
+    }
+
     public void clear() {
         toasts.clear();
     }
@@ -112,8 +125,8 @@ public final class ToastManager {
         float gap = 6f;
         float margin = 12f;
 
-        boolean top = settings.position.getValue().contains("верх");
-        boolean right = settings.position.getValue().contains("прав");
+        boolean top = isTopPosition(settings.position.getValue());
+        boolean right = isRightPosition(settings.position.getValue());
 
         float totalH = shown * (cardH + gap) - gap;
         float originX = right ? screenW - margin - cardW : margin;
