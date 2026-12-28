@@ -20,9 +20,9 @@ jobs:
           java-version: '21'
           cache: gradle
       - name: Build bridge, checkstyle & test client and agent
-        run: ./gradlew --no-daemon :bridge:build :client:checkstyleMain :client:checkstyleTest :client:test :client:remapJar :agent:test :agent:assemble
+        run: ./gradlew --no-daemon -Dorg.gradle.java.home="$JAVA_HOME" :bridge:build :client:checkstyleMain :client:checkstyleTest :client:test :client:remapJar :agent:test :agent:assemble
       - name: Test launcher desktop core
-        run: ./gradlew --no-daemon :launcher:desktopTest
+        run: ./gradlew --no-daemon -Dorg.gradle.java.home="$JAVA_HOME" :launcher:desktopTest
 
   web-build:
     runs-on: ubuntu-latest
