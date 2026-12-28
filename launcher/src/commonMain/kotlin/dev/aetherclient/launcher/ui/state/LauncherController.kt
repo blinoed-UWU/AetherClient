@@ -75,11 +75,18 @@ class LauncherController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + exceptionHandler)
     private var refreshJob: Job? = null
     private var radarJob: Job? = null
+    private var bootstrapJob: Job? = null
+    private var diagnosticsJob: Job? = null
+    private var logsJob: Job? = null
     private var settingsSaveJob: Job? = null
     private var autoInjectDelayJob: Job? = null
+    private var pendingAgentPathChanged = false
+    private var pendingShowAllChanged = false
+    private var pendingInstancesDirChanged = false
     private var lastInjectAttemptMs = 0L
     private var launchStartedAtMs = 0L
     private var launchStartedInstance: GameInstanceInfo? = null
+    private var existingMcPidsAtLaunch: Set<String> = emptySet()
     private var autoInjectedPids = mutableSetOf<String>()
     private val preAgentSyncPids = mutableSetOf<String>()
     private val preAgentProbeCounts = mutableMapOf<String, Int>()
@@ -237,6 +244,7 @@ class LauncherController(
     }
 
     fun startBootstrap() {
+        bootstrapJob?.cancel()
         currentScreen = LoaderScreen.BOOTSTRAP
         val isEn = isEnglish
         bootstrapState = BootstrapState(
@@ -244,7 +252,7 @@ class LauncherController(
             stepDetail = LauncherStrings.tr(isEn, "Подготовка AetherLauncher...", "Preparing AetherLauncher..."),
             progress = 0.08f
         )
-        scope.launch {
+        bootstrapJob = scope.launch {
             val outcome = runCatching {
                 val res = LoaderBootstrapper.runBootstrap(settings.customAgentPath, isEn) { step ->
                     scope.launch { bootstrapState = step }
@@ -356,18 +364,19 @@ class LauncherController(
                     selectedPid = found.firstOrNull()?.pid
                 }
 
-                // Resolve LaunchState.Started only when game process appears OR timeout elapses
+                // Resolve LaunchState.Started only when a NEW game process appears OR timeout elapses
                 val curLaunch = launchState
                 if (curLaunch is LaunchState.Started) {
-                    val mcRunning = found.any { it.isMinecraft }
+                    val newMcRunning = found.any { it.isMinecraft && it.pid !in existingMcPidsAtLaunch }
                     val elapsed = System.currentTimeMillis() - launchStartedAtMs
-                    if (mcRunning || elapsed >= LAUNCH_STARTED_TIMEOUT_MS) {
+                    if (newMcRunning || elapsed >= LAUNCH_STARTED_TIMEOUT_MS) {
                         val startedInst = launchStartedInstance
-                        if (mcRunning && settings.autoCleanAgentAfterLaunch && !curLaunch.vanillaOnly && startedInst != null) {
+                        if (newMcRunning && settings.autoCleanAgentAfterLaunch && !curLaunch.vanillaOnly && startedInst != null) {
                             scope.launch { InstanceManager.cleanSingleInstance(startedInst) }
                         }
                         launchState = LaunchState.Idle
                         launchStartedInstance = null
+                        existingMcPidsAtLaunch = emptySet()
                     }
                 }
 
@@ -552,6 +561,7 @@ class LauncherController(
 
             result.fold(
                 onSuccess = {
+                    existingMcPidsAtLaunch = processes.filter { it.isMinecraft }.map { it.pid }.toSet()
                     launchStartedAtMs = System.currentTimeMillis()
                     launchStartedInstance = target
                     launchState = LaunchState.Started(target.name, vanillaOnly)
@@ -904,7 +914,8 @@ class LauncherController(
     // -------------------------------------------------------------------------
 
     fun refreshDiagnostics() {
-        scope.launch {
+        diagnosticsJob?.cancel()
+        diagnosticsJob = scope.launch {
             val snap = withContext(Dispatchers.IO) {
                 DiagnosticsService.runHealthChecks(settings.customAgentPath, instances, processes)
             }
@@ -917,7 +928,8 @@ class LauncherController(
     }
 
     fun refreshLogsNow() {
-        scope.launch {
+        logsJob?.cancel()
+        logsJob = scope.launch {
             val snap = withContext(Dispatchers.IO) {
                 DiagnosticsService.readLiveLogs(selectedInstance)
             }
@@ -1066,9 +1078,9 @@ class LauncherController(
         )
         settings = synced
 
-        val agentPathChanged = prev.customAgentPath != synced.customAgentPath
-        val showAllChanged = prev.showAllJvmProcesses != synced.showAllJvmProcesses
-        val instancesDirChanged = prev.customInstancesDir != synced.customInstancesDir
+        if (prev.customAgentPath != synced.customAgentPath) pendingAgentPathChanged = true
+        if (prev.showAllJvmProcesses != synced.showAllJvmProcesses) pendingShowAllChanged = true
+        if (prev.customInstancesDir != synced.customInstancesDir) pendingInstancesDirChanged = true
         val channelChanged = prev.releaseChannel != synced.releaseChannel
 
         if (channelChanged) {
@@ -1079,9 +1091,16 @@ class LauncherController(
         settingsSaveJob?.cancel()
         settingsSaveJob = scope.launch {
             delay(280)
+            val doAgent = pendingAgentPathChanged
+            val doShowAll = pendingShowAllChanged
+            val doInstances = pendingInstancesDirChanged
+            pendingAgentPathChanged = false
+            pendingShowAllChanged = false
+            pendingInstancesDirChanged = false
+
             val telemetry = withContext(Dispatchers.IO) {
                 runCatching { LauncherStateStore.save(settings) }
-                if (agentPathChanged) LoaderBootstrapper.computePayloadTelemetry(settings.customAgentPath) else null
+                if (doAgent) LoaderBootstrapper.computePayloadTelemetry(settings.customAgentPath) else null
             }
             if (telemetry != null) {
                 payloadPath = telemetry.path
@@ -1089,10 +1108,10 @@ class LauncherController(
                 payloadShaShort = telemetry.shaShort
                 payloadSizeLabel = telemetry.sizeLabel
             }
-            if (showAllChanged) {
+            if (doShowAll) {
                 refreshProcessesNow()
             }
-            if (instancesDirChanged) {
+            if (doInstances) {
                 instances = InstanceManager.discoverInstances(settings.customInstancesDir)
                 refreshDiagnostics()
             }
@@ -1216,11 +1235,11 @@ class LauncherController(
                     updateTotalBytes = total
                 }
             }.fold(
-                onSuccess = {
+                onSuccess = { downloadedPath ->
                     isDownloadingUpdate = false
                     updateBanner = tr(
-                        "Обновление v${info.version} проверено и загружено! Перезапустите лаунчер.",
-                        "Update v${info.version} verified & downloaded! Restart launcher to apply."
+                        "Обновление v${info.version} сохранено: $downloadedPath. Перезапустите AppImage/лаунчер для применения.",
+                        "Update v${info.version} saved to $downloadedPath. Restart launcher/AppImage to apply."
                     )
                 },
                 onFailure = { err ->
@@ -1240,7 +1259,15 @@ class LauncherController(
         updateBanner = null
     }
 
-    fun dismissAllBanners() {
+    fun dismissAllBanners(): Boolean {
+        val hadAny = profileBanner != null ||
+            friendBanner != null ||
+            diagnosticBanner != null ||
+            configResetBanner != null ||
+            updateBanner != null ||
+            traceCleanBanner != null ||
+            launchState is LaunchState.Error ||
+            injectState is InjectState.Error
         profileBanner = null
         friendBanner = null
         diagnosticBanner = null
@@ -1249,6 +1276,7 @@ class LauncherController(
         traceCleanBanner = null
         if (launchState is LaunchState.Error) launchState = LaunchState.Idle
         if (injectState is InjectState.Error) injectState = InjectState.Idle
+        return hadAny
     }
 
     fun close() {

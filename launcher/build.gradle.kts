@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "dev.aetherclient"
-version = "1.3.0"
+version = "1.3.1"
 
 kotlin {
     jvm("desktop") {
@@ -70,7 +70,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb, TargetFormat.AppImage)
             modules("jdk.attach", "java.management", "jdk.unsupported")
             packageName = "AetherLauncher"
-            packageVersion = "1.3.0"
+            packageVersion = "1.3.1"
             description = "Material Design 3 launcher for AetherClient (Minecraft 1.21.11 Fabric)"
             vendor = "AetherClient"
 

@@ -1,7 +1,7 @@
 {
   "name": "aetherclient-web",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.3.1",
   "type": "module",
   "scripts": {
     "extract": "node scripts/extract-catalog.mjs",
@@ -10,7 +10,6 @@
     "preview": "vite preview --port 4173 --strictPort"
   },
   "dependencies": {
-    "framer-motion": "^12.0.0",
     "lucide-react": "^0.475.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

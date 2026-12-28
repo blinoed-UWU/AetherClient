@@ -34,12 +34,6 @@ data class LiveLogSnapshot(
     val heuristicHintEn: String?
 )
 
-data class SafeMaintenanceResult(
-    val cleanedInstancesCount: Int,
-    val cleanedTempFiles: Boolean,
-    val resetUiSettings: Boolean
-)
-
 object DiagnosticsService {
     private val timePrefixRegex = Regex("""^\[(\d{2}:\d{2}:\d{2})]\s*""")
 

@@ -581,9 +581,8 @@ fun InjectorHomeScreen(controller: LauncherController) {
                     }
 
                     // Rich Live Session / Instance Summary Card (replaces dead vertical void)
-                    val isLiveSession = injectState is InjectState.Success
-                    if (isLiveSession) {
-                        val activePid = (injectState as InjectState.Success).pid
+                    if (injectState is InjectState.Success) {
+                        val activePid = injectState.pid
                         val attachKind = if (selectedProc?.hasPreAgent == true) "Pre-Agent" else "Attach API"
                         Surface(
                             shape = RoundedCornerShape(11.dp),
@@ -1063,6 +1062,7 @@ private fun InstanceSummaryCard(
                     label = tr("RAM / GC", "RAM / GC"),
                     icon = Icons.Rounded.Memory,
                     selected = showTweaks,
+                    enabled = inst.canDirectLaunch,
                     onClick = onToggleTweaks,
                     modifier = Modifier.weight(1f)
                 )

@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -210,7 +211,6 @@ fun main() = application {
                 }
                 event.key == Key.Escape -> {
                     controller.dismissAllBanners()
-                    true
                 }
                 else -> false
             }
@@ -228,7 +228,7 @@ fun main() = application {
         LaunchedEffect(windowState) {
             snapshotFlow { windowState.size }
                 .distinctUntilChanged()
-                .collect { sz ->
+                .collectLatest { sz ->
                     val w = sz.width.value.coerceIn(760f, 1600f)
                     val h = sz.height.value.coerceIn(500f, 1100f)
                     if (abs(w - controller.settings.windowWidthDp) >= 4f || abs(h - controller.settings.windowHeightDp) >= 4f) {

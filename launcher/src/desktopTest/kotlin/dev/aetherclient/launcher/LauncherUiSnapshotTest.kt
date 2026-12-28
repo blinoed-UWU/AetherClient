@@ -172,8 +172,8 @@ class LauncherUiSnapshotTest {
             LogEntry("15:40:03", LogLevel.AETHER, "Aether", "AetherClient initialized (NanoVG Liquid Glass ready)")
         )
         updateInfo = UpdateInfo(
-            version = "1.3.0",
-            releaseNotes = "## What's New in v1.3.0\n- Modrinth App & .minecraft discovery\n- Live Log Viewer & Safe Maintenance\n- RAM & Java 21 GC Presets",
+            version = "1.3.1",
+            releaseNotes = "## What's New in v1.3.1\n- Zero-warning build & stability fixes\n- Smarter auto-clean & RAM/GC handling\n- Phantom-free templates & improved A11y",
             downloadUrl = "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.jar",
             isAvailable = false,
             publishedAt = "2026-12-17",

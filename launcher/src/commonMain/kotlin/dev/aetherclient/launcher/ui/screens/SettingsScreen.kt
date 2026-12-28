@@ -28,13 +28,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
@@ -217,6 +216,7 @@ fun SettingsScreen(controller: LauncherController) {
                         AetherSegmentChip(
                             label = tr("Применить", "Apply"),
                             selected = parsedHex != null && parsedHex == settings.seedColorHex,
+                            enabled = parsedHex != null && !hexInvalid,
                             onClick = {
                                 parsedHex?.let { controller.updateSettings(settings.copy(seedColorHex = it)) }
                             }
@@ -550,6 +550,16 @@ fun SettingsScreen(controller: LauncherController) {
                     LaunchedEffect(settings.customInstancesDir) {
                         if (instDirText != settings.customInstancesDir) instDirText = settings.customInstancesDir
                     }
+                    val trimmedInstDir = instDirText.trim()
+                    val parsedInstDir = remember(trimmedInstDir) {
+                        if (trimmedInstDir.isNotEmpty()) runCatching { Paths.get(trimmedInstDir) }.getOrNull() else null
+                    }
+                    val instDirExists by produceState(initialValue = true, key1 = parsedInstDir) {
+                        value = if (parsedInstDir == null) false else withContext(Dispatchers.IO) {
+                            Files.isDirectory(parsedInstDir)
+                        }
+                    }
+                    val instDirInvalid = trimmedInstDir.isNotEmpty() && (parsedInstDir == null || !instDirExists)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             tr("Папка сборок (portable / своя)", "Custom Instances Folder"),
@@ -568,6 +578,7 @@ fun SettingsScreen(controller: LauncherController) {
                                     controller.updateSettings(settings.copy(customInstancesDir = it))
                                 },
                                 placeholder = tr("Автопоиск Prism / Freesm / Modrinth", "Auto-detect Prism / Freesm / Modrinth"),
+                                isError = instDirInvalid,
                                 showClear = true,
                                 height = 26.dp,
                                 modifier = Modifier.weight(1f)
@@ -577,6 +588,13 @@ fun SettingsScreen(controller: LauncherController) {
                                 contentDescription = tr("Выбрать папку сборок", "Browse instances directory"),
                                 onClick = { controller.browseCustomInstancesDir() },
                                 size = 26.dp
+                            )
+                        }
+                        if (instDirInvalid) {
+                            Text(
+                                text = tr("Папка не найдена — проверьте путь.", "Directory not found — check the path."),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.danger
                             )
                         }
                     }
@@ -696,7 +714,7 @@ fun SettingsScreen(controller: LauncherController) {
 
                                 if (controller.updateInfo != null) {
                                     ElasticIconButton(
-                                        icon = Icons.Rounded.Article,
+                                        icon = Icons.AutoMirrored.Rounded.Article,
                                         contentDescription = tr("Список изменений", "View Changelog"),
                                         onClick = {
                                             controller.markUpdateRead()
@@ -936,7 +954,7 @@ private fun ChangelogDialog(
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TextButton(onClick = onOpenGithub) {
-                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("GitHub")
                 }

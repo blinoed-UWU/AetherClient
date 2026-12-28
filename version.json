@@ -1,6 +1,6 @@
 {
-  "version": "1.3.0",
-  "latestLauncherVersion": "1.3.0",
+  "version": "1.3.1",
+  "latestLauncherVersion": "1.3.1",
   "minClientVersion": "1.0.0",
   "launcherJar": "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.jar",
   "downloadUrls": {
@@ -10,5 +10,5 @@
     "agentJar": "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/aether-agent.jar",
     "zipArchive": "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.zip"
   },
-  "releaseNotes": "AetherClient & AetherLauncher v1.3.0 — 77 модулей, 854 настройки, 23 HUD-виджета, ClickGUI 720x468 с 8 живыми NanoVG-превью и статус-футером, Ctrl+K Spotlight, обновлённый Liquid Glass лаунчер v1.3.0 с мини-превью ClickGUI и полноценный интерактивный сайт: https://blinoed-UWU.github.io/AetherClient/"
+  "releaseNotes": "AetherClient & AetherLauncher v1.3.1 — Стабильность try/finally в ASM-агенте, фиксы HitColor/Zoom/Freecam/HudEditor, 0 Kotlin-предупреждений в лаунчере, обновлённая интерактивная веб-студия (рабочее переключение всех 23 HUD-виджетов, живая .chat консоль, импорт aether://, 0 предупреждений сборки), CI/Pages workflows: https://blinoed-UWU.github.io/AetherClient/"
 }

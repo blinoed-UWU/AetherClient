@@ -14,6 +14,7 @@
 
 [![GitHub Release](https://img.shields.io/github/v/release/blinoed-UWU/AetherClient?style=for-the-badge&logo=github&color=7c4dff)](https://github.com/blinoed-UWU/AetherClient/releases/latest)
 [![Interactive Web Studio](https://img.shields.io/badge/Web_Studio-Live_Demo-7c5cff?style=for-the-badge&logo=googlechrome&logoColor=white)](https://blinoed-UWU.github.io/AetherClient/)
+[![CI](https://github.com/blinoed-UWU/AetherClient/actions/workflows/ci.yml/badge.svg)](https://github.com/blinoed-UWU/AetherClient/actions/workflows/ci.yml)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.21.11-brightgreen?style=for-the-badge&logo=minecraft)](https://fabricmc.net/)
 [![Fabric](https://img.shields.io/badge/Modloader-Fabric-orange?style=for-the-badge&logo=fabric)](https://fabricmc.net/)
 [![Java](https://img.shields.io/badge/Java-21%2B-blue?style=for-the-badge&logo=openjdk)](https://openjdk.org/)
@@ -78,7 +79,7 @@
 
 ---
 
-### 🚀 Minimalist Desktop Launcher (`AetherLauncher v1.3.0`)
+### 🚀 Minimalist Desktop Launcher (`AetherLauncher v1.3.1`)
 - **Clean 2-Column Desktop UI**: Play/Inject (with `Ctrl+K` hint), Profiles & Friends Manager (clean `⋯` menu), Live System Diagnostics, and Settings with **live Mini-ClickGUI Theme Preview** & Material 3 Dynamic Palette Styles (Dark & Light themes).
 - **Zero-Setup Dynamic JVM Injection**:
   - Bundles `jdk.attach` (`libattach.so`) directly inside the portable Linux `AppImage` runtime, plus `ProcessHandle.allProcesses()` discovery fallback.
@@ -157,7 +158,7 @@ Compiled outputs:
 
 ```mermaid
 flowchart TD
-    subgraph Launcher ["AetherLauncher v1.3.0 (Compose Desktop / Kotlin)"]
+    subgraph Launcher ["AetherLauncher v1.3.1 (Compose Desktop / Kotlin)"]
         UI["Minimalist Liquid Glass Material 3 UI"]
         RADAR["Process Radar (HotSpot Attach + ProcessHandle)"]
         IM["InstanceManager (Prism / Freesm / Modrinth)"]

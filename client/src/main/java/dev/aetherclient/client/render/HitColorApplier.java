@@ -24,6 +24,7 @@ import java.util.Map;
  */
 public final class HitColorApplier {
     private static final int VANILLA_HURT_COLOR = -1291911168; // 0xB2FF0000 (30% red overlay in entity.fsh)
+    private static final long START_NANOS = System.nanoTime();
 
     private static final class HurtRecord {
         float startTime;
@@ -54,7 +55,7 @@ public final class HitColorApplier {
      * onto the struck entity for the entire hurt flash even if the crosshair moves away.
      */
     public static void notifyAttack(Entity target) {
-        notifyAttack(target, (float) (System.nanoTime() / 1_000_000_000.0));
+        notifyAttack(target, (float) ((System.nanoTime() - START_NANOS) * 1.0e-9));
     }
 
     public static void notifyAttack(Entity target, float globalTime) {
@@ -80,7 +81,7 @@ public final class HitColorApplier {
             case "Fade", "Затухание" -> {
                 envelope = p >= 1.0f ? 0.0f : (1.0f - p) * (1.0f - p * 0.35f);
             }
-            case "Pulse", "Пульс" -> {
+            case "Pulse", "Пульс", "Пульсация" -> {
                 if (p >= 1.0f) {
                     envelope = 0.0f;
                 } else {
@@ -102,6 +103,16 @@ public final class HitColorApplier {
                 ? 255
                 : Math.max(24, Math.min(255, Math.round((1.0f - strength) * 255.0f)));
         return AetherPalette.withAlpha(colorArgb, overlayAlpha);
+    }
+
+    public static int resolveHitColor(AetherPalette palette, HitColorModule module, float globalTime) {
+        String pal = module.palette.getValue();
+        if ("Градиент".equals(pal) || "Gradient".equals(pal)) {
+            float speed = Math.max(0.1f, module.colorSpeed.asFloat());
+            float t = 0.5f + 0.5f * (float) Math.sin(globalTime * speed * 2.2f);
+            return AetherPalette.lerpArgb(module.color.getValue(), module.secondaryColor.getValue(), t);
+        }
+        return palette.resolvePalette(pal, module.color.getValue(), globalTime, module.colorSpeed.asFloat());
     }
 
     public static void update(MinecraftClient mc, HitColorModule module, AetherPalette palette, float globalTime) {
@@ -217,8 +228,7 @@ public final class HitColorApplier {
                         && !"Static".equals(module.palette.getValue());
 
                 if (hasMatchingHurt) {
-                    int col = palette.resolvePalette(module.palette.getValue(), module.color.getValue(),
-                            globalTime, module.colorSpeed.asFloat());
+                    int col = resolveHitColor(palette, module, globalTime);
                     float progress = bestStartTime >= 0f
                             ? Math.max(0f, globalTime - bestStartTime) / durationSec
                             : 0f;
@@ -231,8 +241,7 @@ public final class HitColorApplier {
                         return;
                     }
                     if (shouldPrimeWhenIdle(mc, tt)) {
-                        int col = palette.resolvePalette(module.palette.getValue(), module.color.getValue(),
-                                globalTime, module.colorSpeed.asFloat());
+                        int col = resolveHitColor(palette, module, globalTime);
                         targetColor = computeOverlayArgb(col, module.intensity.asFloat(), "Solid", 0f);
                     } else {
                         targetColor = VANILLA_HURT_COLOR;

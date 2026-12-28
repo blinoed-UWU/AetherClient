@@ -41,14 +41,28 @@ export function CommandPalette() {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (commandPaletteOpen) {
+      prevFocusRef.current = document.activeElement as HTMLElement | null;
+      document.body.style.overflow = 'hidden';
       setQuery('');
       setSelectedIndex(0);
       requestAnimationFrame(() => inputRef.current?.focus());
+      return () => {
+        document.body.style.overflow = '';
+        prevFocusRef.current?.focus?.();
+      };
     }
   }, [commandPaletteOpen]);
+
+  useEffect(() => {
+    if (!commandPaletteOpen || !listRef.current) return;
+    const activeEl = listRef.current.querySelector(`[data-idx="${selectedIndex}"]`) as HTMLElement | null;
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  }, [commandPaletteOpen, selectedIndex]);
 
   const items = useMemo<PaletteItem[]>(() => {
     const q = query.trim().toLowerCase();
@@ -63,7 +77,7 @@ export function CommandPalette() {
         subtitle: tr('Перетаскивание 23 виджетов, сетка и инспектор', 'Drag 23 widgets, grid guides & inspector'),
         badge: 'HUD',
         action: () => {
-          setGuiOpen(true);
+          setGuiOpen(false);
           setHudEditMode(true);
           document.getElementById('studio')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         },
@@ -218,7 +232,11 @@ export function CommandPalette() {
                 runSelected(selectedIndex);
               }
             }}
-            placeholder={tr('Поиск по 77 модулям, 854 настройкам, HUD и пресетам...', 'Search 77 modules, 854 settings, HUD & presets...')}
+            placeholder={tr('Поиск по 77 модулям, 854 настройкам, HUD и пресетам…', 'Search 77 modules, 854 settings, HUD & presets…')}
+            spellCheck={false}
+            autoComplete="off"
+            aria-controls="aether-palette-list"
+            aria-activedescendant={items[selectedIndex] ? `palette-opt-${items[selectedIndex].id}` : undefined}
             className="w-full bg-transparent text-sm text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)] outline-none"
           />
           <button
@@ -231,7 +249,13 @@ export function CommandPalette() {
           </button>
         </div>
 
-        <div className="max-h-[55vh] overflow-y-auto aether-scroll p-2 space-y-1">
+        <div
+          id="aether-palette-list"
+          ref={listRef}
+          role="listbox"
+          aria-label={tr('Результаты поиска', 'Search results')}
+          className="max-h-[55vh] overflow-y-auto aether-scroll p-2 space-y-1"
+        >
           {items.length === 0 ? (
             <div className="py-10 text-center text-sm text-[var(--fg-muted)]">
               {tr('Ничего не найдено по запросу', 'No matching modules or settings')}
@@ -252,6 +276,10 @@ export function CommandPalette() {
               return (
                 <button
                   key={item.id}
+                  id={`palette-opt-${item.id}`}
+                  data-idx={idx}
+                  role="option"
+                  aria-selected={active}
                   type="button"
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => runSelected(idx)}

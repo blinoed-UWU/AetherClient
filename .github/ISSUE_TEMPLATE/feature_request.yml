@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest a new module, setting, HUD widget, or launcher improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the feature and what problem it solves.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Proposed settings / behavior
+      description: Optional list of modes, sliders, or UI expectations.

@@ -90,7 +90,10 @@ export function ModuleExplorer() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={tr('Название, параметр, эффект...', 'Module, setting key, effect...')}
+              placeholder={tr('Название, параметр, эффект…', 'Module, setting key, effect…')}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label={tr('Поиск модулей и настроек', 'Search modules and settings')}
               className="w-full pl-9 pr-9 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[13.5px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)] outline-none focus:border-[var(--aether-accent)]"
             />
             {query && (
@@ -170,7 +173,7 @@ export function ModuleExplorer() {
               return (
                 <article
                   key={mod.id}
-                  className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] overflow-hidden transition-colors"
+                  className="cv-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] overflow-hidden transition-colors"
                   style={isOpen ? { borderColor: 'rgba(var(--aether-accent-rgb), 0.36)' } : undefined}
                 >
                   <div

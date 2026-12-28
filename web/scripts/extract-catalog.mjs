@@ -243,8 +243,14 @@ function parseModuleFile(filePath) {
     const sDescRu = withDescMatch ? unescapeJavaStr(withDescMatch[1]) : '';
     const sDescEn = withDescMatch ? unescapeJavaStr(withDescMatch[2]) : '';
 
-    const visMatch = chain.match(/visibleIf\s*\(\s*([^)]+)\)/);
-    const visibleIf = visMatch ? visMatch[1].trim() : null;
+  const visibleIf = (() => {
+    const visIdx = chain.search(/visibleIf\s*\(/);
+    if (visIdx === -1) return null;
+    const openIdx = chain.indexOf('(', visIdx);
+    const closeIdx = findMatchingParen(chain, openIdx);
+    if (closeIdx === -1) return null;
+    return chain.slice(openIdx + 1, closeIdx).trim();
+  })();
 
     const base = {
       fieldName,
@@ -378,10 +384,10 @@ function parseConfigPresets() {
   }
   const enabledSets = {
     vanilla_clean: ['hud', 'zoom', 'auto_sprint', 'dynamic_fov', 'fullbright', 'chat_enhancements', 'notifications', 'screenshot_pro', 'toggle_sneak'],
-    pvp_121: ['hud', 'targethud', 'custom_bossbar', 'crosshair', 'durability_alert', 'hit_sound', 'hit_particles', 'hit_color', 'damage_vignette', 'hp_focus', 'totem_effects', 'swing_anim', 'viewmodel', 'norender', 'click_pearl', 'fast_swap', 'mace_helper', 'auto_sprint'],
-    smp_crystal: ['hud', 'waypoints', 'chunk_borders', 'shulker_preview', 'pearl_predict', 'hole_esp', 'tnt_timer', 'item_esp', 'chest_stealer', 'item_scroller', 'inventory_arranger', 'auto_tool', 'auto_tp_accept', 'auto_text', 'scoreboard', 'tablist', 'notifications'],
+    pvp_121: ['hud', 'targethud', 'custom_bossbar', 'crosshair', 'durability_alert', 'hit_sound', 'hit_particles', 'hit_color', 'damage_vignette', 'hp_focus', 'totem_effects', 'swing_anim', 'viewmodel', 'no_render', 'click_pearl', 'fast_swap', 'mace_helper', 'auto_sprint'],
+    smp_crystal: ['hud', 'waypoints', 'chunk_borders', 'shulker_preview', 'pearl_predict', 'hole_esp', 'tnt_timer', 'item_esp', 'chest_stealer', 'item_scroller', 'inv_arranger', 'auto_tool', 'auto_tp_accept', 'auto_text', 'scoreboard', 'tablist', 'notifications'],
     cinematic: ['hud', 'custom_sky', 'ambience', 'time_changer', 'weather', 'world_particles', 'trails', 'jump_circles', 'breadcrumbs', 'china_hat', 'cosmetics', 'camera_tweaks', 'free_look', 'freecam', 'color_filter', 'motion_blur'],
-    fps_boost: ['hud', 'fps_reducer', 'norender', 'anti_blind', 'fullbright', 'notifications'],
+    fps_boost: ['hud', 'fps_reducer', 'no_render', 'antiblind', 'fullbright', 'notifications'],
   };
   return presets.map((p) => ({
     ...p,
@@ -391,25 +397,25 @@ function parseConfigPresets() {
 
 const HUD_WIDGETS = [
   { id: 'watermark', nameRu: 'Водяной знак', nameEn: 'Watermark', toggleField: 'watermark', scaleField: 'scaleWatermark', x: 14, y: 14, w: 224, h: 30, descRu: 'Бренд Aether, FPS, пинг, IP сервера и часы', descEn: 'Aether brand, FPS, ping, server IP & clock', category: 'Info' },
-  { id: 'dynamic_island', nameRu: 'Dynamic Island', nameEn: 'Dynamic Island', toggleField: 'dynamicIsland', scaleField: 'scaleIsland', x: 410, y: 12, w: 196, h: 30, descRu: 'Умная капсула с морфингом Idle / Media / Combat / Alerts', descEn: 'Spring-morphing pill: Idle / Media / Combat / Alerts', category: 'Status' },
+  { id: 'dynamic_island', nameRu: 'Dynamic Island', nameEn: 'Dynamic Island', toggleField: 'dynamic_island', scaleField: 'scaleIsland', x: 410, y: 12, w: 196, h: 30, descRu: 'Умная капсула с морфингом Idle / Media / Combat / Alerts', descEn: 'Spring-morphing pill: Idle / Media / Combat / Alerts', category: 'Status' },
   { id: 'compass', nameRu: 'Компас', nameEn: 'Compass', toggleField: 'compass', scaleField: 'scaleCompass', x: 372, y: 48, w: 270, h: 28, descRu: 'Лента сторон света N/E/S/W с биомом и градусами', descEn: 'N/E/S/W bearing ribbon with biome & degrees', category: 'World' },
-  { id: 'arraylist', nameRu: 'Список модулей', nameEn: 'Module List', toggleField: 'arrayList', scaleField: 'scaleArrayList', x: 868, y: 14, w: 138, h: 170, descRu: 'Активные модули с плавными анимациями и суффиксами', descEn: 'Active modules with smooth toggle animations & suffixes', category: 'Info' },
+  { id: 'arraylist', nameRu: 'Список модулей', nameEn: 'Module List', toggleField: 'arraylist', scaleField: 'scaleArrayList', x: 868, y: 14, w: 138, h: 170, descRu: 'Активные модули с плавными анимациями и суффиксами', descEn: 'Active modules with smooth toggle animations & suffixes', category: 'Info' },
   { id: 'coords', nameRu: 'Координаты', nameEn: 'Coordinates', toggleField: 'coords', scaleField: 'scaleCoords', x: 14, y: 52, w: 178, h: 46, descRu: 'X/Y/Z, биом, чанк и направление взгляда', descEn: 'X/Y/Z, biome, chunk coords & facing axis', category: 'World' },
   { id: 'keystrokes', nameRu: 'Keystrokes и CPS', nameEn: 'Keystrokes & CPS', toggleField: 'keystrokes', scaleField: 'scaleKeystrokes', x: 14, y: 108, w: 132, h: 118, descRu: 'Реальные бинды MC, CPS спарклайн, Space и трекпад мыши', descEn: 'Live MC binds, CPS sparkline, Space & mouse pad', category: 'PvP' },
   { id: 'radar', nameRu: 'Мини-радар', nameEn: 'Mini Radar', toggleField: 'radar', scaleField: 'scaleRadar', x: 14, y: 238, w: 108, h: 108, descRu: 'Круговой радар с прижатием дальних целей к ободу', descEn: 'Circular radar with radial rim clamping & FOV cone', category: 'World' },
-  { id: 'target_hud', nameRu: 'Target HUD', nameEn: 'Target HUD', toggleField: 'targetHud', scaleField: 'scaleTarget', x: 422, y: 318, w: 184, h: 52, descRu: 'Карточка цели с головой, 5 стилями HP и бронёй', descEn: 'Target card with skin head, 5 HP bar styles & armor', category: 'PvP' },
+  { id: 'target_hud', nameRu: 'Target HUD', nameEn: 'Target HUD', toggleField: 'targethud', moduleToggle: 'targethud', scaleField: 'scaleTarget', x: 422, y: 318, w: 184, h: 52, descRu: 'Карточка цели с головой, 5 стилями HP и бронёй', descEn: 'Target card with skin head, 5 HP bar styles & armor', category: 'PvP' },
   { id: 'armor', nameRu: 'Броня и руки', nameEn: 'Armor & Hands', toggleField: 'armor', scaleField: 'scaleArmor', x: 356, y: 472, w: 196, h: 36, descRu: 'Прочность брони, сокращения чар (P4 U3 M) и пульс <20%', descEn: 'Armor durability, enchant tags (P4 U3 M) & low pulse', category: 'PvP' },
-  { id: 'armor_pro', nameRu: 'Броня Pro', nameEn: 'Armor Pro', toggleField: 'armorPro', scaleField: 'scaleArmorPro', x: 14, y: 358, w: 138, h: 92, descRu: 'Вертикальный Pro-список всех слотов брони', descEn: 'Vertical detailed Pro list for all armor slots', category: 'PvP' },
+  { id: 'armor_pro', nameRu: 'Броня Pro', nameEn: 'Armor Pro', toggleField: 'armor_pro', scaleField: 'scaleArmorPro', x: 14, y: 358, w: 138, h: 92, descRu: 'Вертикальный Pro-список всех слотов брони', descEn: 'Vertical detailed Pro list for all armor slots', category: 'PvP' },
   { id: 'potions', nameRu: 'Эффекты зелий', nameEn: 'Potions', toggleField: 'potions', scaleField: 'scalePotions', x: 856, y: 210, w: 150, h: 78, descRu: 'Таймеры эффектов с миганием <10с и компактной полосой', descEn: 'Effect timers with <10s blink & compact strip mode', category: 'Status' },
   { id: 'cooldowns', nameRu: 'Кулдауны', nameEn: 'Cooldowns', toggleField: 'cooldowns', scaleField: 'scaleCooldowns', x: 856, y: 298, w: 150, h: 68, descRu: 'Предметы 1.21 (Wind Charge, Mace, Pearl) с кольцами', descEn: '1.21 items (Wind Charge, Mace, Pearl) with radial rings', category: 'PvP' },
-  { id: 'combo_counter', nameRu: 'Комбо и дистанция', nameEn: 'Combo & Reach', toggleField: 'comboCounter', scaleField: 'scaleCombo', x: 642, y: 322, w: 120, h: 42, descRu: 'Счётчик ударов без накрутки и реальная дистанция AABB', descEn: 'Hit-gated combo counter & eye-to-AABB reach', category: 'PvP' },
-  { id: 'media_player', nameRu: 'Медиа-плеер', nameEn: 'Media Player', toggleField: 'showMediaPlayer', scaleField: 'scaleMediaPlayer', x: 790, y: 492, w: 216, h: 48, descRu: 'Now Playing (MPRIS/SMTC) с эквалайзером и прогрессом', descEn: 'Now Playing (MPRIS/SMTC) with equalizer & progress', category: 'Media' },
-  { id: 'item_counter', nameRu: 'Счётчик ресурсов', nameEn: 'PvP Item Counter', toggleField: 'showItemCounter', scaleField: 'scaleItemCounter', x: 162, y: 482, w: 184, h: 36, descRu: 'Тотемы, чарки, пёрлы, заряды ветра и кристаллы', descEn: 'Totems, gapples, pearls, wind charges & crystals', category: 'PvP' },
-  { id: 'clock_memory', nameRu: 'Часы / ОЗУ / TPS', nameEn: 'Clock & RAM/TPS', toggleField: 'showClockMemory', scaleField: 'scaleClockMemory', x: 822, y: 376, w: 184, h: 44, descRu: 'Время, день MC, память JVM и расчётный TPS сервера', descEn: 'Clock, MC day, JVM RAM bar & estimated server TPS', category: 'Info' },
-  { id: 'stopwatch', nameRu: 'Секундомер', nameEn: 'Stopwatch', toggleField: 'showStopwatch', scaleField: 'scaleStopwatch', x: 164, y: 112, w: 124, h: 36, descRu: 'Таймер на хоткеях со сплит-кругами и миллисекундами', descEn: 'Hotkey stopwatch with split laps & centiseconds', category: 'Utility' },
-  { id: 'session_stats', nameRu: 'Статистика сессии', nameEn: 'Session Stats', toggleField: 'sessionStats', scaleField: 'scaleSessionStats', x: 834, y: 430, w: 172, h: 52, descRu: 'Время, дистанция, K/D, тотемы и средний FPS', descEn: 'Playtime, distance, K/D, totems & average FPS', category: 'Info' },
+  { id: 'combo_counter', nameRu: 'Комбо и дистанция', nameEn: 'Combo & Reach', toggleField: 'combo_counter', scaleField: 'scaleCombo', x: 642, y: 322, w: 120, h: 42, descRu: 'Счётчик ударов без накрутки и реальная дистанция AABB', descEn: 'Hit-gated combo counter & eye-to-AABB reach', category: 'PvP' },
+  { id: 'media_player', nameRu: 'Медиа-плеер', nameEn: 'Media Player', toggleField: 'show_media_player', scaleField: 'scaleMediaPlayer', x: 790, y: 492, w: 216, h: 48, descRu: 'Now Playing (MPRIS/SMTC) с эквалайзером и прогрессом', descEn: 'Now Playing (MPRIS/SMTC) with equalizer & progress', category: 'Media' },
+  { id: 'item_counter', nameRu: 'Счётчик ресурсов', nameEn: 'PvP Item Counter', toggleField: 'show_item_counter', scaleField: 'scaleItemCounter', x: 162, y: 482, w: 184, h: 36, descRu: 'Тотемы, чарки, пёрлы, заряды ветра и кристаллы', descEn: 'Totems, gapples, pearls, wind charges & crystals', category: 'PvP' },
+  { id: 'clock_memory', nameRu: 'Часы / ОЗУ / TPS', nameEn: 'Clock & RAM/TPS', toggleField: 'show_clock_memory', scaleField: 'scaleClockMemory', x: 822, y: 376, w: 184, h: 44, descRu: 'Время, день MC, память JVM и расчётный TPS сервера', descEn: 'Clock, MC day, JVM RAM bar & estimated server TPS', category: 'Info' },
+  { id: 'stopwatch', nameRu: 'Секундомер', nameEn: 'Stopwatch', toggleField: 'show_stopwatch', scaleField: 'scaleStopwatch', x: 164, y: 112, w: 124, h: 36, descRu: 'Таймер на хоткеях со сплит-кругами и миллисекундами', descEn: 'Hotkey stopwatch with split laps & centiseconds', category: 'Utility' },
+  { id: 'session_stats', nameRu: 'Статистика сессии', nameEn: 'Session Stats', toggleField: 'session_stats', scaleField: 'scaleSessionStats', x: 834, y: 430, w: 172, h: 52, descRu: 'Время, дистанция, K/D, тотемы и средний FPS', descEn: 'Playtime, distance, K/D, totems & average FPS', category: 'Info' },
   { id: 'hotkeys', nameRu: 'Активные бинды', nameEn: 'Keybinds List', toggleField: 'hotkeys', scaleField: 'scaleHotkeys', x: 164, y: 158, w: 126, h: 66, descRu: 'Компактный список всех забинженных модулей', descEn: 'Compact list of active keybound modules', category: 'Info' },
-  { id: 'fps_ping', nameRu: 'График FPS/пинг', nameEn: 'FPS & Ping Graph', toggleField: 'fpsPing', scaleField: 'scaleFpsPing', x: 164, y: 236, w: 152, h: 56, descRu: 'Живой график кадров и сетевой задержки', descEn: 'Live frame rate and network latency sparkline', category: 'Info' },
+  { id: 'fps_ping', nameRu: 'График FPS/пинг', nameEn: 'FPS & Ping Graph', toggleField: 'fps_ping', scaleField: 'scaleFpsPing', x: 164, y: 236, w: 152, h: 56, descRu: 'Живой график кадров и сетевой задержки', descEn: 'Live frame rate and network latency sparkline', category: 'Info' },
   { id: 'speedometer', nameRu: 'Спидометр', nameEn: 'Speedometer', toggleField: 'speedometer', scaleField: 'scaleSpeedometer', x: 164, y: 302, w: 116, h: 42, descRu: 'Текущая скорость перемещения в блоках/сек', descEn: 'Current movement speed in blocks per second', category: 'World' },
   { id: 'inventory', nameRu: 'Инвентарь (3×9)', nameEn: 'Inventory (3×9)', toggleField: 'inventory', scaleField: 'scaleInventory', x: 356, y: 388, w: 204, h: 74, descRu: 'Прозрачное превью слотов инвентаря в бою', descEn: 'Frosted 3×9 inventory preview during gameplay', category: 'Utility' },
   { id: 'stats', nameRu: 'Скорость и статус', nameEn: 'Speed & Status', toggleField: 'stats', scaleField: 'scaleStats', x: 14, y: 462, w: 136, h: 40, descRu: 'Компактный блок скорости BPS и координат', descEn: 'Compact BPS speed and player status strip', category: 'Info' },
@@ -438,7 +444,7 @@ const totalSettings = modules.reduce((sum, m) => sum + m.settings.length, 0);
 
 const catalog = {
   meta: {
-    version: '1.3.0',
+    version: '1.3.1',
     minecraft: '1.21.11',
     loader: 'Fabric',
     moduleCount: modules.length,
@@ -473,5 +479,5 @@ const catalog = {
 };
 
 fs.mkdirSync(path.dirname(outFile), { recursive: true });
-fs.writeFileSync(outFile, JSON.stringify(catalog, null, 2) + '\n', 'utf8');
+fs.writeFileSync(outFile, JSON.stringify(catalog) + '\n', 'utf8');
 console.log(`Extracted ${modules.length} modules, ${totalSettings} settings, ${hudFilesCount} HUD widgets, ${themePresets.length} themes, ${configPresets.length} presets -> ${outFile}`);

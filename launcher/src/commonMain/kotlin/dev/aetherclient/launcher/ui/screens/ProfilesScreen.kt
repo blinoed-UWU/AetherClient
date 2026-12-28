@@ -217,37 +217,42 @@ fun ProfilesScreen(controller: LauncherController) {
                     )
                 }
 
-                // Search + Starter Templates Strip
-                Row(
+                // Search + Starter Templates Strip (two clean rows so 760dp never clips chips)
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     CompactTextInput(
                         value = profileSearch,
                         onValueChange = { profileSearch = it },
-                        placeholder = tr("Поиск...", "Search..."),
+                        placeholder = tr("Поиск профилей...", "Search profiles..."),
                         leadingIcon = Icons.Rounded.Search,
                         showClear = true,
                         height = 29.dp,
-                        modifier = Modifier.weight(0.95f)
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    AetherSegmentChip(
-                        label = "PvP 1.21",
-                        icon = Icons.Rounded.AutoAwesome,
-                        selected = false,
-                        onClick = { controller.createProfileFromTemplate(ProfileTemplate.PVP_121) }
-                    )
-                    AetherSegmentChip(
-                        label = "Clean SMP",
-                        selected = false,
-                        onClick = { controller.createProfileFromTemplate(ProfileTemplate.CLEAN_SMP) }
-                    )
-                    AetherSegmentChip(
-                        label = "Cinematic",
-                        selected = false,
-                        onClick = { controller.createProfileFromTemplate(ProfileTemplate.CINEMATIC) }
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AetherSegmentChip(
+                            label = "PvP 1.21",
+                            icon = Icons.Rounded.AutoAwesome,
+                            selected = false,
+                            onClick = { controller.createProfileFromTemplate(ProfileTemplate.PVP_121) }
+                        )
+                        AetherSegmentChip(
+                            label = "Clean SMP",
+                            selected = false,
+                            onClick = { controller.createProfileFromTemplate(ProfileTemplate.CLEAN_SMP) }
+                        )
+                        AetherSegmentChip(
+                            label = "Cinematic",
+                            selected = false,
+                            onClick = { controller.createProfileFromTemplate(ProfileTemplate.CINEMATIC) }
+                        )
+                    }
                 }
 
                 AetherBanner(
@@ -347,10 +352,12 @@ fun ProfilesScreen(controller: LauncherController) {
                     AetherTooltip(tr("Добавить друга (Enter)", "Add friend (Enter)")) {
                         Button(
                             onClick = {
-                                controller.addFriend(newFriendName)
-                                newFriendName = ""
+                                if (newFriendName.isNotBlank() && !friendInputInvalid) {
+                                    controller.addFriend(newFriendName)
+                                    newFriendName = ""
+                                }
                             },
-                            enabled = newFriendName.isNotBlank(),
+                            enabled = newFriendName.isNotBlank() && !friendInputInvalid,
                             shape = RoundedCornerShape(9.dp),
                             contentPadding = PaddingValues(0.dp),
                             modifier = Modifier.size(34.dp).pointerHoverIcon(PointerIcon.Hand)
@@ -358,6 +365,13 @@ fun ProfilesScreen(controller: LauncherController) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     }
+                }
+                if (friendInputInvalid) {
+                    Text(
+                        text = tr("3–16 символов: латиница, цифры или _", "3–16 chars: letters, digits, or _"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ext.danger
+                    )
                 }
 
                 AetherBanner(

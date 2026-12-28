@@ -3,6 +3,7 @@ import {
   Compass as CompassIcon,
   Crosshair,
   Disc3,
+  Eye,
   EyeOff,
   Flame,
   Grid3x3,
@@ -20,19 +21,25 @@ import { useAetherStore } from '../state/useAetherStore';
 const VIRTUAL_W = 1280;
 const VIRTUAL_H = 720;
 
-const ENABLED_BY_DEFAULT_PREVIEW = new Set([
-  'watermark',
-  'dynamic_island',
-  'coords',
-  'fps_ping',
-  'target_hud',
-  'keystrokes',
-  'media_player',
-  'armor',
-  'potions',
-  'combo_counter',
-  'arraylist',
-]);
+function StopwatchDisplay({ running }: { running: boolean }) {
+  const [sec, setSec] = useState(47.3);
+  useEffect(() => {
+    if (!running) return;
+    const t = window.setInterval(() => setSec((s) => s + 0.1), 100);
+    return () => window.clearInterval(t);
+  }, [running]);
+  return <span>{sec.toFixed(1)}s</span>;
+}
+
+function isHudWidgetActive(
+  widget: HudWidgetDef,
+  enabledModules: Record<string, boolean>,
+  getSettingValue: (modId: string, key: string) => boolean | number | string
+): boolean {
+  if (!enabledModules.hud) return false;
+  if (widget.moduleToggle) return Boolean(enabledModules[widget.moduleToggle]);
+  return Boolean(getSettingValue('hud', widget.toggleField));
+}
 
 function renderWidgetBody(
   widget: HudWidgetDef,
@@ -46,7 +53,6 @@ function renderWidgetBody(
     simCombo,
     simReach,
     simMediaPlaying,
-    simStopwatchSec,
     enabledModules,
     enabledCount,
     tr,
@@ -63,7 +69,7 @@ function renderWidgetBody(
           <span className="font-display text-[11px] font-semibold tracking-tight text-white">
             Aether
           </span>
-          <span className="text-[10px] text-white/55 font-mono-num">v1.3.0</span>
+          <span className="text-[10px] text-white/55 font-mono-num">v{CATALOG.meta.version}</span>
           <span className="h-3 w-px bg-white/15" />
           <span className="text-[10px] text-emerald-400 font-mono-num">244 fps</span>
           <span className="text-[10px] text-white/65 font-mono-num">24 ms</span>
@@ -304,7 +310,7 @@ function renderWidgetBody(
       return (
         <div className="px-2.5 py-1 flex items-center gap-1.5 text-[11px] font-mono-num text-white">
           <Timer className="w-3 h-3" style={{ color: secondaryHex }} />
-          <span>{simStopwatchSec.toFixed(1)}s</span>
+          <StopwatchDisplay running={ctx.simStopwatchRunning} />
         </div>
       );
 
@@ -471,7 +477,7 @@ export function LiveHudOverlay() {
   const isWidgetVisible = (w: HudWidgetDef) => {
     if (!enabledModules.hud) return false;
     if (hudEditMode) return true;
-    return ENABLED_BY_DEFAULT_PREVIEW.has(w.id);
+    return isHudWidgetActive(w, enabledModules, getSettingValue);
   };
 
   const selectedWidget = selectedHudId ? CATALOG.hudWidgets.find((w) => w.id === selectedHudId) : null;
@@ -538,10 +544,14 @@ export function LiveHudOverlay() {
         const topPct = Math.max(2, Math.min(88, (pos.y / VIRTUAL_H) * 100));
         const isSelected = hudEditMode && selectedHudId === widget.id;
         const isDrag = draggingId === widget.id;
+        const widgetActive = isHudWidgetActive(widget, enabledModules, getSettingValue);
 
         return (
           <div
             key={widget.id}
+            tabIndex={hudEditMode ? 0 : undefined}
+            role={hudEditMode ? 'button' : undefined}
+            aria-label={hudEditMode ? `${lang === 'EN' ? widget.nameEn : widget.nameRu}${widgetActive ? '' : tr(' (скрыт)', ' (hidden)')}` : undefined}
             onPointerDown={(e) => startDrag(e, widget.id)}
             onPointerMove={onMove}
             onPointerUp={endDrag}
@@ -560,17 +570,23 @@ export function LiveHudOverlay() {
                 setSelectedHudId(widget.id);
               }
             }}
-            className={`absolute rounded-xl bg-black/52 backdrop-blur-md border transition-[border-color,box-shadow] duration-150 ${
-              hudEditMode ? 'pointer-events-auto cursor-grab active:cursor-grabbing' : 'pointer-events-none'
+            onKeyDown={(e) => {
+              if (hudEditMode && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                setSelectedHudId(widget.id);
+              }
+            }}
+            className={`absolute rounded-xl bg-black/52 backdrop-blur-md border transition-[border-color,box-shadow,opacity] duration-150 ${
+              hudEditMode ? 'pointer-events-auto cursor-grab active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-[var(--aether-accent)]' : 'pointer-events-none'
             } ${isDrag ? 'z-30' : 'z-10'}`}
             style={{
               left: `${leftPct}%`,
               top: `${topPct}%`,
               transform: `scale(${pos.scale * (widget.id === 'arraylist' ? 0.92 : 0.95)})`,
               transformOrigin: 'top left',
-              borderColor: isSelected ? accentHex : hudEditMode ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.12)',
+              borderColor: isSelected ? accentHex : hudEditMode ? (widgetActive ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.16)') : 'rgba(255,255,255,0.12)',
               boxShadow: isSelected ? `0 0 0 2px ${accentHex}55, 0 12px 28px rgba(0,0,0,0.45)` : '0 8px 20px rgba(0,0,0,0.32)',
-              opacity: hudEditMode || ENABLED_BY_DEFAULT_PREVIEW.has(widget.id) ? 1 : 0.45,
+              opacity: widgetActive ? 1 : 0.35,
             }}
             title={hudEditMode ? `${lang === 'EN' ? widget.nameEn : widget.nameRu} — Drag / Wheel scale / Arrows` : undefined}
           >
@@ -691,16 +707,25 @@ export function LiveHudOverlay() {
             >
               {tr('Сбросить', 'Reset')}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSettingValue('hud', selectedWidget.toggleField, !getSettingValue('hud', selectedWidget.toggleField));
-                setSelectedHudId(null);
-              }}
-              className="aether-btn flex-1 py-1.5 rounded-lg bg-[var(--bg-control)] text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer hover:bg-[var(--bg-card-hover)]"
-            >
-              <EyeOff className="w-3 h-3" /> {tr('Скрыть', 'Hide')}
-            </button>
+            {(() => {
+              const isOn = isHudWidgetActive(selectedWidget, enabledModules, getSettingValue);
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedWidget.moduleToggle) {
+                      store.toggleModule(selectedWidget.moduleToggle);
+                    } else {
+                      setSettingValue('hud', selectedWidget.toggleField, !isOn);
+                    }
+                  }}
+                  className="aether-btn flex-1 py-1.5 rounded-lg bg-[var(--bg-control)] text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer hover:bg-[var(--bg-card-hover)]"
+                >
+                  {isOn ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                  {isOn ? tr('Скрыть', 'Hide') : tr('Показать', 'Show')}
+                </button>
+              );
+            })()}
           </div>
         </div>
       )}

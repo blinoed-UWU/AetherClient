@@ -231,8 +231,8 @@ export function ArchitectureAndDownload() {
       <footer className="py-10 px-4 sm:px-6 border-t border-[var(--border-subtle)]">
         <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-4 text-[12.5px] text-[var(--fg-muted)]">
           <div className="flex items-center gap-2.5">
-            <img src="./aether_logo.png" alt="AetherClient" className="w-6 h-6 rounded-md object-cover" />
-            <span className="font-display text-[13px] font-semibold text-[var(--fg-primary)]">AetherClient</span>
+            <img src="./aether_logo.png" alt="AetherClient" width={24} height={24} className="w-6 h-6 rounded-md object-cover" />
+            <span className="font-display text-[13px] font-semibold text-[var(--fg-primary)]" translate="no">AetherClient</span>
             <span className="font-mono-num">v{CATALOG.meta.version}</span>
           </div>
           <div className="flex items-center gap-5">

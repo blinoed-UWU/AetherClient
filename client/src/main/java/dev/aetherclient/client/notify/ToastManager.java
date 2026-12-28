@@ -49,9 +49,15 @@ public final class ToastManager {
     }
 
     public void push(String title, String subtitle, int accentArgb, float maxAgeSec) {
-        toasts.add(new Toast(title, subtitle, accentArgb, Math.max(1f, maxAgeSec)));
-        while (toasts.size() > 8) {
-            toasts.remove(0);
+        synchronized (toasts) {
+            toasts.add(new Toast(title, subtitle, accentArgb, Math.max(1f, maxAgeSec)));
+            while (toasts.size() > 8) {
+                try {
+                    toasts.remove(0);
+                } catch (IndexOutOfBoundsException ignored) {
+                    break;
+                }
+            }
         }
     }
 

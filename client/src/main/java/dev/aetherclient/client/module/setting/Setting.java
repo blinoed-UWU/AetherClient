@@ -45,6 +45,10 @@ public abstract class Setting<T> {
         return I18n.tr(groupRu, groupEn);
     }
 
+    public String getGroupKey() {
+        return groupEn != null && !groupEn.isEmpty() ? groupEn : groupRu;
+    }
+
     public boolean hasGroup() {
         return !getGroup().isEmpty();
     }

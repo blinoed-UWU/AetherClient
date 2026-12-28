@@ -81,18 +81,41 @@ export function isSettingVisible(
   values: Record<string, Record<string, boolean | number | string>>
 ): boolean {
   if (!setting.visibleIf) return true;
+  const expr = setting.visibleIf.trim();
+  if (!expr || expr === '(') return true;
   const modDef = CATALOG.modules.find((m) => m.id === modId);
   if (!modDef) return true;
-  const match = setting.visibleIf.match(/^(!?)(\w+)::isEnabled$/);
-  if (match) {
-    const negated = match[1] === '!';
-    const targetField = match[2];
-    const targetSetting = modDef.settings.find((s) => s.fieldName === targetField);
-    if (!targetSetting) return true;
-    const val = Boolean(values[modId]?.[targetSetting.key] ?? targetSetting.defaultValue);
-    return negated ? !val : val;
-  }
-  return true;
+
+  const evalAtom = (rawAtom: string): boolean => {
+    const atom = rawAtom.trim().replace(/^\(\s*\)\s*->\s*/, '').replace(/^\((.*)\)$/, '$1').trim();
+    const refMatch = atom.match(/^(!?)(\w+)::isEnabled$/);
+    if (refMatch) {
+      const targetSetting = modDef.settings.find((s) => s.fieldName === refMatch[2]);
+      if (!targetSetting) return true;
+      const val = Boolean(values[modId]?.[targetSetting.key] ?? targetSetting.defaultValue);
+      return refMatch[1] === '!' ? !val : val;
+    }
+    const isMatch = atom.match(/^(!?)(\w+)\.is\s*\(\s*"((?:\\.|[^"\\])*)"\s*\)$/);
+    if (isMatch) {
+      const targetSetting = modDef.settings.find((s) => s.fieldName === isMatch[2]);
+      if (!targetSetting) return true;
+      const val = String(values[modId]?.[targetSetting.key] ?? targetSetting.defaultValue);
+      const eq = val === isMatch[3];
+      return isMatch[1] === '!' ? !eq : eq;
+    }
+    const eqMatch = atom.match(/^(\w+)\.getValue\(\)\.equals\("((?:\\.|[^"\\])*)"\)$/);
+    if (eqMatch) {
+      const targetSetting = modDef.settings.find((s) => s.fieldName === eqMatch[1]);
+      if (!targetSetting) return true;
+      return String(values[modId]?.[targetSetting.key] ?? targetSetting.defaultValue) === eqMatch[2];
+    }
+    return true;
+  };
+
+  const body = expr.replace(/^\(\s*\)\s*->\s*/, '').trim();
+  return body
+    .split('||')
+    .some((orPart) => orPart.split('&&').every((andPart) => evalAtom(andPart)));
 }
 
 function useAetherStoreImpl() {
@@ -140,18 +163,19 @@ function useAetherStoreImpl() {
   const [simMediaPlaying, setSimMediaPlaying] = useState(true);
   const [simZooming, setSimZooming] = useState(false);
   const [simStopwatchRunning, setSimStopwatchRunning] = useState(true);
-  const [simStopwatchSec, setSimStopwatchSec] = useState(47.3);
+  const [canvasPaused, setCanvasPaused] = useState(false);
 
   const [waypoints, setWaypoints] = useState<SimWaypoint[]>(DEFAULT_WAYPOINTS);
   const [friends, setFriends] = useState<string[]>(DEFAULT_FRIENDS);
   const [toasts, setToasts] = useState<SimToast[]>([]);
   const [presetBackup, setPresetBackup] = useState<SavedSnapshot | null>(null);
 
-  // Sync dynamic CSS variables to :root so the entire site responds instantly
+  // Sync dynamic CSS variables, lang, and theme-color to :root
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = darkMode ? 'dark' : 'light';
     root.dataset.material = glassMaterialId;
+    root.lang = lang === 'EN' ? 'en' : 'ru';
     root.style.setProperty('--aether-accent', accentHex);
     root.style.setProperty('--aether-secondary', secondaryHex);
     root.style.setProperty('--aether-accent-rgb', hexToRgbTuple(accentHex));
@@ -161,14 +185,24 @@ function useAetherStoreImpl() {
     root.style.setProperty('--aether-blur', `${matBlur}px`);
     root.style.setProperty('--aether-opacity', String(glassOpacity));
     root.style.setProperty('--aether-radius', `${cornerRadius}px`);
-  }, [darkMode, glassMaterialId, accentHex, secondaryHex, blurRadius, glassOpacity, cornerRadius]);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', darkMode ? '#090b12' : '#eef0f6');
+  }, [darkMode, lang, glassMaterialId, accentHex, secondaryHex, blurRadius, glassOpacity, cornerRadius]);
 
-  // Global keyboard shortcuts (Ctrl+K spotlight, Esc close modal/settings)
+  // Global keyboard shortcuts (Ctrl+K spotlight, RShift ClickGUI toggle, Esc close modal/HUD editor)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
+        return;
+      }
+      if (e.code === 'ShiftRight' && !e.ctrlKey && !e.altKey && !e.metaKey && !inInput && !commandPaletteOpen) {
+        e.preventDefault();
+        setHudEditMode(false);
+        setGuiOpen((v) => !v);
         return;
       }
       if (e.key === 'Escape') {
@@ -183,15 +217,6 @@ function useAetherStoreImpl() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [commandPaletteOpen, hudEditMode]);
-
-  // Stopwatch ticker
-  useEffect(() => {
-    if (!simStopwatchRunning) return;
-    const t = window.setInterval(() => {
-      setSimStopwatchSec((s) => s + 0.1);
-    }, 100);
-    return () => window.clearInterval(t);
-  }, [simStopwatchRunning]);
 
   // Totem flash decay
   useEffect(() => {
@@ -428,13 +453,70 @@ function useAetherStoreImpl() {
     const enabled = Object.entries(enabledModules)
       .filter(([, v]) => v)
       .map(([k]) => k);
+    const modified: Record<string, Record<string, boolean | number | string>> = {};
+    for (const m of CATALOG.modules) {
+      for (const s of m.settings) {
+        if (isSettingModified(m.id, s)) {
+          modified[m.id] = modified[m.id] || {};
+          modified[m.id][s.key] = settingValues[m.id][s.key];
+        }
+      }
+    }
     const payload = JSON.stringify({
-      v: '1.3.0',
+      v: '1.3.1',
       theme: { preset: themePresetId, accent: accentHex, dark: darkMode, material: glassMaterialId },
       enabled,
+      modified,
+      hudLayout,
     });
-    return 'aether://' + btoa(unescape(encodeURIComponent(payload)));
-  }, [accentHex, darkMode, enabledModules, glassMaterialId, themePresetId]);
+    const bytes = new TextEncoder().encode(payload);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return 'aether://' + btoa(bin);
+  }, [accentHex, darkMode, enabledModules, glassMaterialId, hudLayout, isSettingModified, settingValues, themePresetId]);
+
+  const importAetherCode = useCallback((raw: string): boolean => {
+    try {
+      const trimmed = raw.trim();
+      if (!trimmed.startsWith('aether://')) return false;
+      const b64 = trimmed.slice('aether://'.length);
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+        theme?: { preset?: string; accent?: string; dark?: boolean; material?: string };
+        enabled?: string[];
+        modified?: Record<string, Record<string, boolean | number | string>>;
+        hudLayout?: Record<string, HudPlacement>;
+      };
+      if (parsed.theme?.preset) setThemePresetId(parsed.theme.preset);
+      if (parsed.theme?.accent) setAccentHex(parsed.theme.accent);
+      if (typeof parsed.theme?.dark === 'boolean') setDarkMode(parsed.theme.dark);
+      if (parsed.theme?.material) setGlassMaterialId(parsed.theme.material);
+      if (Array.isArray(parsed.enabled)) {
+        const next: Record<string, boolean> = {};
+        for (const m of CATALOG.modules) next[m.id] = parsed.enabled.includes(m.id);
+        setEnabledModules(next);
+      }
+      if (parsed.modified && typeof parsed.modified === 'object') {
+        setSettingValues((prev) => {
+          const merged = { ...prev };
+          for (const [mid, map] of Object.entries(parsed.modified!)) {
+            if (merged[mid]) merged[mid] = { ...merged[mid], ...map };
+          }
+          return merged;
+        });
+      }
+      if (parsed.hudLayout && typeof parsed.hudLayout === 'object') {
+        setHudLayout((prev) => ({ ...prev, ...parsed.hudLayout }));
+      }
+      pushToast('aether://', lang === 'EN' ? 'Config imported!' : 'Конфиг импортирован!', '#34D399');
+      return true;
+    } catch {
+      pushToast('aether://', lang === 'EN' ? 'Invalid config code' : 'Неверный код конфига', '#FB7185');
+      return false;
+    }
+  }, [lang, pushToast]);
 
   const enabledCount = useMemo(
     () => Object.values(enabledModules).filter(Boolean).length,
@@ -498,8 +580,8 @@ function useAetherStoreImpl() {
     setSimZooming,
     simStopwatchRunning,
     setSimStopwatchRunning,
-    simStopwatchSec,
-    setSimStopwatchSec,
+    canvasPaused,
+    setCanvasPaused,
     waypoints,
     setWaypoints,
     friends,
@@ -525,6 +607,7 @@ function useAetherStoreImpl() {
     triggerDamage,
     triggerTotem,
     exportAetherCode,
+    importAetherCode,
   };
 }
 

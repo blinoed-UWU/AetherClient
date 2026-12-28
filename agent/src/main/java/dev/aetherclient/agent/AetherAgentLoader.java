@@ -1,5 +1,6 @@
 package dev.aetherclient.agent;
 
+import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -41,16 +42,30 @@ public final class AetherAgentLoader {
         try {
             Path jarPath = resolveJarPath(agentArgs);
             String key = buildCacheKey(jarPath);
-            URLClassLoader runtimeLoader = RUNTIME_LOADERS.computeIfAbsent(key, ignored -> {
-                try {
-                    return new URLClassLoader(
-                            new URL[]{jarPath.toUri().toURL()},
-                            ClassLoader.getPlatformClassLoader()
-                    );
-                } catch (Exception e) {
-                    throw new IllegalStateException("Failed to create agent runtime loader for " + jarPath, e);
+            URLClassLoader runtimeLoader = RUNTIME_LOADERS.get(key);
+            if (runtimeLoader == null) {
+                String pathPrefix = jarPath.toString() + ":";
+                for (var entry : RUNTIME_LOADERS.entrySet()) {
+                    if (entry.getKey().startsWith(pathPrefix)) {
+                        URLClassLoader stale = RUNTIME_LOADERS.remove(entry.getKey());
+                        if (stale != null) {
+                            try {
+                                stale.close();
+                            } catch (IOException ignored) {}
+                        }
+                    }
                 }
-            });
+                runtimeLoader = RUNTIME_LOADERS.computeIfAbsent(key, ignored -> {
+                    try {
+                        return new URLClassLoader(
+                                new URL[]{jarPath.toUri().toURL()},
+                                ClassLoader.getPlatformClassLoader()
+                        );
+                    } catch (Exception e) {
+                        throw new IllegalStateException("Failed to create agent runtime loader for " + jarPath, e);
+                    }
+                });
+            }
 
             Class<?> mainClass = Class.forName("dev.aetherclient.agent.AetherAgentMain", true, runtimeLoader);
             Method target = mainClass.getMethod(methodName, String.class, Instrumentation.class);

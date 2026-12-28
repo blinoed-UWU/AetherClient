@@ -18,4 +18,5 @@ launcher/dist/*.jar
 *.zip
 web/node_modules/
 web/dist/
+*.tsbuildinfo
 .impeccable/

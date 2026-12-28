@@ -48,6 +48,7 @@ export interface HudWidgetDef {
   nameRu: string;
   nameEn: string;
   toggleField: string;
+  moduleToggle?: string;
   scaleField: string;
   x: number;
   y: number;
@@ -138,11 +139,12 @@ export function hexToRgbTuple(hex: string): string {
 
 export function contrastOnAccent(hex: string): string {
   const clean = hex.replace('#', '').padEnd(6, '0').slice(0, 6);
-  const r = parseInt(clean.slice(0, 2), 16) / 255;
-  const g = parseInt(clean.slice(2, 4), 16) / 255;
-  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const toLinear = (v: number) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  const r = toLinear(parseInt(clean.slice(0, 2), 16) / 255);
+  const g = toLinear(parseInt(clean.slice(2, 4), 16) / 255);
+  const b = toLinear(parseInt(clean.slice(4, 6), 16) / 255);
   const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return lum > 0.56 ? '#0d1017' : '#ffffff';
+  return lum > 0.179 ? '#0d1017' : '#ffffff';
 }
 
 export function settingDisplayOption(setting: CatalogSetting, rawValue: string, lang: Lang): string {

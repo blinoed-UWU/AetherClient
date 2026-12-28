@@ -100,6 +100,16 @@ function ColorPickerPopover({
   const svRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    const extHex = value.startsWith('#') ? value.slice(0, 7).toUpperCase() : '#7C5CFF';
+    if (extHex !== hexDraft && /^#[0-9A-F]{6}$/.test(extHex)) {
+      const nr = hexToRgb(extHex);
+      setRgb(nr);
+      setHsv(rgbToHsv(...nr));
+      setHexDraft(extHex);
+    }
+  }, [value]);
+
+  useEffect(() => {
     const [r, g, b] = rgb;
     const h = rgbToHex(r, g, b);
     setHexDraft(h);
@@ -268,6 +278,7 @@ function ModuleLivePreview({ modId }: { modId: string }) {
           </span>
         </div>
       );
+    case 'hud':
     case 'watermark':
       return (
         <div className="h-14 rounded-xl bg-[#0d1019] border border-white/12 flex items-center px-4">
@@ -322,6 +333,7 @@ function ModuleLivePreview({ modId }: { modId: string }) {
           <span className="text-[11px] text-white/75">{tr('3D конус с вращением и градиентом', '3D gradient cone preview')}</span>
         </div>
       );
+    case 'scoreboard':
     case 'custom_scoreboard':
       return (
         <div className="rounded-xl p-2.5 bg-[#0d1019] border border-white/12 text-[10.5px] font-mono-num space-y-1">
@@ -387,12 +399,14 @@ export function InteractiveClickGui() {
     highlightedSettingKey,
     setCommandPaletteOpen,
     setHudEditMode,
+    setSelectedHudId,
     setGuiOpen,
     resetHudLayout,
     applyConfigPreset,
     presetBackup,
     undoLastPreset,
     exportAetherCode,
+    importAetherCode,
     waypoints,
     setWaypoints,
     friends,
@@ -412,21 +426,74 @@ export function InteractiveClickGui() {
   const [wpZ, setWpZ] = useState('0');
   const [friendInput, setFriendInput] = useState('');
   const [shareCode, setShareCode] = useState<string | null>(null);
+  const [importDraft, setImportDraft] = useState('');
+  const [cmdInput, setCmdInput] = useState('');
+  const [cmdOutput, setCmdOutput] = useState<string[]>([
+    'AetherClient v1.3.1 — type .help',
+  ]);
+
+  const runChatCommand = (raw: string) => {
+    const line = raw.trim();
+    if (!line) return;
+    const parts = line.split(/\s+/);
+    const cmd = parts[0].toLowerCase();
+    let reply = '';
+    if (cmd === '.help') {
+      reply = '.toggle <id> · .preset <id|undo> · .wp add <name> <x> <y> <z> · .friend add <nick>';
+    } else if (cmd === '.toggle' && parts[1]) {
+      const target = CATALOG.modules.find(
+        (m) => m.id === parts[1].toLowerCase() || m.nameEn.toLowerCase() === parts[1].toLowerCase()
+      );
+      if (target) {
+        toggleModule(target.id);
+        reply = `Toggled ${target.nameEn} (${enabledModules[target.id] ? 'OFF' : 'ON'})`;
+      } else {
+        reply = `Unknown module: ${parts[1]}`;
+      }
+    } else if (cmd === '.preset' && parts[1]) {
+      if (parts[1].toLowerCase() === 'undo') {
+        undoLastPreset();
+        reply = 'Restored previous preset snapshot.';
+      } else {
+        applyConfigPreset(parts[1].toLowerCase());
+        reply = `Applied preset: ${parts[1]}`;
+      }
+    } else if (cmd === '.wp' && parts[1] === 'add' && parts[2]) {
+      const nx = Number(parts[3] || 0);
+      const ny = Number(parts[4] || 64);
+      const nz = Number(parts[5] || 0);
+      setWaypoints((p) => [...p, { id: `wp-${Date.now()}`, name: parts[2], x: nx, y: ny, z: nz, color: accentHex, world: 'overworld' }]);
+      reply = `Added waypoint "${parts[2]}" at ${nx}, ${ny}, ${nz}`;
+    } else if (cmd === '.friend' && parts[1] === 'add' && parts[2]) {
+      setFriends((p) => (p.includes(parts[2]) ? p : [...p, parts[2]]));
+      reply = `Added friend: ${parts[2]}`;
+    } else if (cmd === '.friend' && parts[1] === 'remove' && parts[2]) {
+      setFriends((p) => p.filter((n) => n !== parts[2]));
+      reply = `Removed friend: ${parts[2]}`;
+    } else {
+      reply = `Unknown or incomplete command: ${line} (try .help)`;
+    }
+    setCmdOutput((prev) => [...prev.slice(-6), `> ${line}`, reply]);
+    setCmdInput('');
+  };
 
   // Keybind recorder
   useEffect(() => {
     if (!bindingKey || !selectedModuleId) return;
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
+      e.stopPropagation();
       if (e.key === 'Escape') {
         setSettingValue(selectedModuleId, bindingKey, 'NONE');
+      } else if (e.key === ' ') {
+        setSettingValue(selectedModuleId, bindingKey, 'SPACE');
       } else {
         setSettingValue(selectedModuleId, bindingKey, e.key.toUpperCase());
       }
       setBindingKey(null);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [bindingKey, selectedModuleId, setSettingValue]);
 
   const selectedModule: CatalogModule | undefined = useMemo(
@@ -735,7 +802,15 @@ export function InteractiveClickGui() {
                   return (
                     <div
                       key={mod.id}
+                      role="button"
+                      tabIndex={0}
                       onClick={() => setSelectedModuleId(mod.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedModuleId(mod.id);
+                        }
+                      }}
                       className="relative rounded-xl p-2.5 border cursor-pointer transition-colors hover:bg-[var(--bg-card-hover)]"
                       style={{
                         background: isOn ? 'rgba(var(--aether-accent-rgb), 0.10)' : 'var(--bg-card)',
@@ -763,6 +838,7 @@ export function InteractiveClickGui() {
                           onClick={(e) => { e.stopPropagation(); toggleModule(mod.id); }}
                           role="switch"
                           aria-checked={isOn}
+                          aria-label={tr(`Переключить ${mod.nameRu}`, `Toggle ${mod.nameEn}`)}
                           className="aether-btn w-8 h-4.5 rounded-full p-0.5 shrink-0 cursor-pointer"
                           style={{
                             background: isOn ? accentHex : 'var(--bg-control)',
@@ -913,13 +989,57 @@ export function InteractiveClickGui() {
                   </button>
                 </div>
               </div>
-              <div className="flex-1 overflow-y-auto aether-scroll grid grid-cols-2 sm:grid-cols-3 gap-2 content-start pr-1">
-                {CATALOG.hudWidgets.map((w) => (
-                  <div key={w.id} className="p-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11.5px]">
-                    <div className="font-semibold text-[var(--fg-primary)] truncate">{lang === 'EN' ? w.nameEn : w.nameRu}</div>
-                    <div className="font-mono-num text-[10px] text-[var(--fg-muted)] mt-0.5">{w.w}×{w.h}</div>
-                  </div>
-                ))}
+              <div className="flex-1 overflow-y-auto aether-scroll grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 content-start pr-1">
+                {CATALOG.hudWidgets.map((w) => {
+                  const isOn = Boolean(enabledModules.hud && (w.moduleToggle ? enabledModules[w.moduleToggle] : getSettingValue('hud', w.toggleField)));
+                  return (
+                    <div
+                      key={w.id}
+                      className="p-2.5 rounded-xl border flex items-center justify-between gap-2 text-[11.5px] transition-colors"
+                      style={{
+                        background: isOn ? 'rgba(var(--aether-accent-rgb), 0.10)' : 'var(--bg-card)',
+                        borderColor: isOn ? 'rgba(var(--aether-accent-rgb), 0.36)' : 'var(--border-subtle)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedHudId(w.id);
+                          setGuiOpen(false);
+                          setHudEditMode(true);
+                        }}
+                        className="text-left min-w-0 flex-1 cursor-pointer"
+                        title={tr('Перейти к виджету в HUD Editor', 'Edit widget in HUD Editor')}
+                      >
+                        <div className="font-semibold text-[var(--fg-primary)] truncate">{lang === 'EN' ? w.nameEn : w.nameRu}</div>
+                        <div className="font-mono-num text-[10px] text-[var(--fg-muted)] mt-0.5">{w.w}×{w.h}</div>
+                      </button>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isOn}
+                        aria-label={tr(`Показать/скрыть ${w.nameRu}`, `Toggle ${w.nameEn}`)}
+                        onClick={() => {
+                          if (w.moduleToggle) {
+                            toggleModule(w.moduleToggle);
+                          } else {
+                            setSettingValue('hud', w.toggleField, !Boolean(getSettingValue('hud', w.toggleField)));
+                          }
+                        }}
+                        className="aether-btn w-8 h-4.5 rounded-full p-0.5 shrink-0 cursor-pointer"
+                        style={{
+                          background: isOn ? accentHex : 'var(--bg-control)',
+                          border: isOn ? '1px solid transparent' : '1px solid var(--border-strong)',
+                        }}
+                      >
+                        <span
+                          className="block w-3 h-3 rounded-full bg-white transition-transform duration-150"
+                          style={{ transform: isOn ? 'translateX(14px)' : 'translateX(0px)' }}
+                        />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1064,6 +1184,31 @@ export function InteractiveClickGui() {
                   {shareCode}
                 </div>
               )}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (importAetherCode(importDraft)) setImportDraft('');
+                }}
+                className="flex gap-2 pt-1"
+              >
+                <input
+                  type="text"
+                  value={importDraft}
+                  onChange={(e) => setImportDraft(e.target.value)}
+                  placeholder="aether://…"
+                  spellCheck={false}
+                  autoComplete="off"
+                  aria-label={tr('Код конфига для импорта', 'Config code to import')}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[var(--bg-control)] border border-[var(--border-subtle)] font-mono-num text-[11px]"
+                />
+                <button
+                  type="submit"
+                  className="aether-btn px-3 py-1.5 rounded-lg bg-[var(--bg-control)] border border-[var(--border-strong)] text-[11px] font-semibold cursor-pointer hover:border-[var(--aether-accent)] shrink-0"
+                >
+                  {tr('Импорт', 'Import')}
+                </button>
+              </form>
             </div>
           )}
 
@@ -1149,7 +1294,42 @@ export function InteractiveClickGui() {
                 <div className="p-2.5 rounded-xl bg-[var(--bg-card)]"><div className="font-mono-num text-base font-semibold">{CATALOG.meta.hudWidgetCount}</div><div className="text-[10.5px] text-[var(--fg-muted)]">HUD</div></div>
                 <div className="p-2.5 rounded-xl bg-[var(--bg-card)]"><div className="font-mono-num text-base font-semibold">{CATALOG.meta.hookedClasses}</div><div className="text-[10.5px] text-[var(--fg-muted)]">{tr('Хуков', 'Hooks')}</div></div>
               </div>
-              <div className="text-[12px] font-semibold">{tr('Чат-команды', 'Chat Commands')}</div>
+              <div className="text-[12px] font-semibold">{tr('Интерактивная .chat консоль', 'Interactive .chat Console')}</div>
+              <div className="rounded-xl bg-[#070910] border border-[var(--border-subtle)] p-2.5 space-y-2">
+                <div className="font-mono-num text-[10.5px] text-slate-300 space-y-1 max-h-24 overflow-y-auto aether-scroll">
+                  {cmdOutput.map((line, i) => (
+                    <div key={i} className={line.startsWith('>') ? 'text-violet-300' : 'text-emerald-300/90'}>
+                      {line}
+                    </div>
+                  ))}
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    runChatCommand(cmdInput);
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={cmdInput}
+                    onChange={(e) => setCmdInput(e.target.value)}
+                    placeholder=".toggle esp"
+                    spellCheck={false}
+                    autoComplete="off"
+                    aria-label={tr('Выполнить команду .chat', 'Run .chat command')}
+                    className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-white/8 border border-white/12 font-mono-num text-[11px] text-white outline-none focus:border-[var(--aether-accent)]"
+                  />
+                  <button
+                    type="submit"
+                    className="aether-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer"
+                    style={{ background: accentHex, color: 'var(--aether-on-accent)' }}
+                  >
+                    Run
+                  </button>
+                </form>
+              </div>
+              <div className="text-[12px] font-semibold">{tr('Справочник команд', 'Command Reference')}</div>
               <div className="space-y-1">
                 {CATALOG.chatCommands.map((c) => (
                   <div key={c.cmd} className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg bg-[var(--bg-card)] text-[11.5px]">

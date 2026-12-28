@@ -69,13 +69,14 @@ final class ModulesView {
 
         float sp = GuiContext.clamp(ctx.settingsSpring.getPos(), 0f, 1f);
         boolean inSettings = ctx.settingsModule != null;
+        boolean prevHits = ctx.hitsEnabled;
 
         if (!inSettings && sp <= 0.015f) {
             ctx.lastSettingsModule = null;
-            ctx.hitsEnabled = true;
+            ctx.hitsEnabled = prevHits;
             renderModuleGrid(engine, palette, ctx.bodyX, ctx.bodyY, ctx.bodyW, ctx.bodyH, screenW, screenH, dt);
         } else if (inSettings && sp >= 0.985f) {
-            ctx.hitsEnabled = true;
+            ctx.hitsEnabled = prevHits;
             settingsView.render(engine, palette, ctx.settingsModule,
                     ctx.bodyX, ctx.bodyY, ctx.bodyW, ctx.bodyH, screenW, screenH, dt);
         } else {
@@ -89,7 +90,7 @@ final class ModulesView {
                 NanoVG.nvgSave(vg);
                 NanoVG.nvgGlobalAlpha(vg, gridAlpha);
                 NanoVG.nvgTranslate(vg, -24f * sp, 0f);
-                ctx.hitsEnabled = !inSettings;
+                ctx.hitsEnabled = prevHits && !inSettings;
                 renderModuleGrid(engine, palette, ctx.bodyX, ctx.bodyY, ctx.bodyW, ctx.bodyH, screenW, screenH, dt);
                 NanoVG.nvgRestore(vg);
             }
@@ -101,13 +102,13 @@ final class ModulesView {
                 NanoVG.nvgSave(vg);
                 NanoVG.nvgGlobalAlpha(vg, settingsAlpha);
                 NanoVG.nvgTranslate(vg, 26f * (1f - sp), 0f);
-                ctx.hitsEnabled = inSettings;
+                ctx.hitsEnabled = prevHits && inSettings;
                 settingsView.render(engine, palette, targetMod,
                         ctx.bodyX, ctx.bodyY, ctx.bodyW, ctx.bodyH, screenW, screenH, dt);
                 NanoVG.nvgRestore(vg);
             }
 
-            ctx.hitsEnabled = true;
+            ctx.hitsEnabled = prevHits;
             Render2D.popScissor(vg);
         }
     }

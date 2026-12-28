@@ -1,0 +1,36 @@
+name: Deploy Web Studio to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - 'client/src/main/java/dev/aetherclient/client/module/impl/**'
+      - 'client/src/main/java/dev/aetherclient/client/theme/**'
+      - 'client/src/main/java/dev/aetherclient/client/config/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build web studio
+        working-directory: web
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          touch dist/.nojekyll
+      - name: Publish dist/ to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./web/dist
+          publish_branch: gh-pages
+          force_orphan: true

@@ -51,7 +51,7 @@ final class ThemeTab {
         float chipW = (w - gap * 2f) / 3f;
 
         boolean syncOn = cg.syncTheme.isEnabled();
-        boolean syncHov = Render2D.isHovered(ctx.mouseX, ctx.mouseY, x, y, chipW, barH);
+        boolean syncHov = ctx.hitsEnabled && Render2D.isHovered(ctx.mouseX, ctx.mouseY, x, y, chipW, barH);
         Render2D.drawGlassChip(vg,
                 I18n.tr("Синхр. с лаунчером: ", "Launcher Sync: ") + (syncOn ? "ON" : "OFF"),
                 IconType.CLIENT, x, y, chipW, barH, 7f, syncOn, syncHov ? 1f : 0f, palette);
@@ -63,7 +63,7 @@ final class ThemeTab {
 
         float darkX = x + chipW + gap;
         boolean darkOn = palette.darkMode;
-        boolean darkHov = Render2D.isHovered(ctx.mouseX, ctx.mouseY, darkX, y, chipW, barH);
+        boolean darkHov = ctx.hitsEnabled && Render2D.isHovered(ctx.mouseX, ctx.mouseY, darkX, y, chipW, barH);
         Render2D.drawGlassChip(vg,
                 darkOn ? I18n.tr("Режим: Тёмная тема", "Mode: Dark Theme")
                         : I18n.tr("Режим: Светлая тема", "Mode: Light Theme"),
@@ -77,7 +77,7 @@ final class ThemeTab {
         });
 
         float langX = darkX + chipW + gap;
-        boolean langHov = Render2D.isHovered(ctx.mouseX, ctx.mouseY, langX, y, chipW, barH);
+        boolean langHov = ctx.hitsEnabled && Render2D.isHovered(ctx.mouseX, ctx.mouseY, langX, y, chipW, barH);
         Render2D.drawGlassChip(vg,
                 I18n.tr("Язык интерфейса: RU", "UI Language: EN"),
                 IconType.CHAT, langX, y, chipW, barH, 7f, false, langHov ? 1f : 0f, palette);

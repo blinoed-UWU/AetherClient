@@ -66,6 +66,12 @@ public final class ClickGuiController {
         return ctx.open;
     }
 
+    public boolean isCapturingTextOrBind() {
+        return ctx.open && (ctx.focusedInput != GuiContext.FOCUS_NONE
+                || ctx.listeningKeybind != null
+                || commandPalette.isOpen());
+    }
+
     public boolean isHudEditMode() {
         return ctx.open && ctx.hudEditMode;
     }
@@ -910,7 +916,11 @@ public final class ClickGuiController {
             return;
         }
         float rowH = 24f;
-        int idx = (int) ((ctx.mouseY - (ctx.contextY + 4f)) / rowH);
+        int idx = (int) Math.floor((ctx.mouseY - (ctx.contextY + 4f)) / rowH);
+        if (idx < 0) {
+            ctx.contextModule = null;
+            return;
+        }
         Module m = ctx.contextModule;
         ctx.contextModule = null;
         switch (idx) {

@@ -192,6 +192,7 @@ public final class GlStateGuard {
         GL11.glPixelStorei(GL12.GL_UNPACK_SKIP_PIXELS, 0);
         GL11.glPixelStorei(GL12.GL_UNPACK_ALIGNMENT, 4);
         GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
+        GL11.glDisable(GL11.GL_STENCIL_TEST);
         GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
         GL11.glColorMask(true, true, true, true);
         GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_FUNC_ADD);

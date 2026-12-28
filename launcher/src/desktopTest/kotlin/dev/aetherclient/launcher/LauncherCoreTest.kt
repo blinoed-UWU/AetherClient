@@ -314,14 +314,14 @@ class LauncherCoreTest {
     }
 
     @Test
-    fun `updateManager version is aligned to 1_3_0 and filters prereleases by channel`() {
-        assertEquals("1.3.0", UpdateManager.CURRENT_VERSION)
-        assertTrue(UpdateManager.isNewerVersion("1.3.0", "1.3.0-beta.1"))
-        assertTrue(UpdateManager.isNewerVersion("v1.3.0-beta.2", "1.3.0-beta.1"))
-        assertTrue(UpdateManager.isNewerVersion("1.4.0-alpha.1", "1.3.0"))
-        assertFalse(UpdateManager.isNewerVersion("1.3.0-beta.1", "1.3.0"))
-        assertFalse(UpdateManager.isNewerVersion("1.3.0", "1.3.0"))
-        assertFalse(UpdateManager.isNewerVersion("1.2.9", "1.3.0"))
+    fun `updateManager version is aligned to 1_3_1 and filters prereleases by channel`() {
+        assertEquals("1.3.1", UpdateManager.CURRENT_VERSION)
+        assertTrue(UpdateManager.isNewerVersion("1.3.1", "1.3.1-beta.1"))
+        assertTrue(UpdateManager.isNewerVersion("v1.3.1-beta.2", "1.3.1-beta.1"))
+        assertTrue(UpdateManager.isNewerVersion("1.4.0-alpha.1", "1.3.1"))
+        assertFalse(UpdateManager.isNewerVersion("1.3.1-beta.1", "1.3.1"))
+        assertFalse(UpdateManager.isNewerVersion("1.3.1", "1.3.1"))
+        assertFalse(UpdateManager.isNewerVersion("1.3.0", "1.3.1"))
 
         val longNotes = "Line 1: Major update\nLine 2: " + "Detailed changelog bullet ".repeat(12)
         val releasesJson = """
@@ -332,7 +332,7 @@ class LauncherCoreTest {
             ]
         """.trimIndent()
 
-        val stable = UpdateManager.parseGithubReleasesJson(releasesJson, ReleaseChannel.STABLE, "1.3.0", isEnglish = true)
+        val stable = UpdateManager.parseGithubReleasesJson(releasesJson, ReleaseChannel.STABLE, "1.3.1", isEnglish = true)
         assertNotNull(stable)
         assertEquals("1.3.5", stable.version)
         assertFalse(stable.isPrerelease)
@@ -341,11 +341,31 @@ class LauncherCoreTest {
         assertEquals(14_500_000L, stable.assetSizeBytes)
         assertEquals("2026-12-16", stable.publishedAt)
 
-        val beta = UpdateManager.parseGithubReleasesJson(releasesJson, ReleaseChannel.BETA, "1.3.0", isEnglish = true)
+        val beta = UpdateManager.parseGithubReleasesJson(releasesJson, ReleaseChannel.BETA, "1.3.1", isEnglish = true)
         assertNotNull(beta)
         assertEquals("1.4.0-beta.1", beta.version)
         assertTrue(beta.isPrerelease)
         assertTrue(beta.isAvailable)
+    }
+
+    @Test
+    fun `templates contain no phantom modules and ram cfg strips conflicting xmx`() {
+        val dir = Files.createTempDirectory("aether-v131-checks")
+        try {
+            val name = ProfileRepository.createFromTemplate(ProfileTemplate.PVP_121, dir).getOrThrow()
+            val text = Files.readString(dir.resolve("$name.json"))
+            assertFalse(text.contains("glint_customizer"), "Phantom module glint_customizer must not appear")
+            assertFalse(text.contains("scrollable_tooltips"), "Phantom module scrollable_tooltips must not appear")
+            assertFalse(text.contains("sound_mixer"), "Phantom module sound_mixer must not appear")
+
+            val cfg = "[General]\nJvmArgs=\"-Xmx2G -Dfoo=bar\"\n"
+            val updated = InstanceManager.applyRamAndGcToCfg(cfg, 6144, GcPreset.G1GC)
+            assertTrue(updated.contains("MaxMemAlloc=6144"))
+            assertFalse(updated.contains("-Xmx2G"), "Conflicting -Xmx must be stripped when MaxMemAlloc is applied")
+            assertTrue(updated.contains("-Dfoo=bar"))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 
     @Test

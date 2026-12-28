@@ -72,6 +72,7 @@ final class CommandPaletteOverlay {
     private float modalH;
     private float listY;
     private float listH;
+    private float clearBtnX;
 
     private final List<PaletteEntry> entries = new ArrayList<>(64);
 
@@ -237,7 +238,7 @@ final class CommandPaletteOverlay {
 
         // Clear query button inside input bar
         if (!query.isEmpty() && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            float clearX = modalX + modalW - 60f;
+            float clearX = clearBtnX > 0f ? clearBtnX : (modalX + modalW - 60f);
             if (Render2D.isHovered(ctx.mouseX, ctx.mouseY, clearX, modalY + 8f, 20f, 26f)) {
                 query = "";
                 selectedIndex = 0;
@@ -370,9 +371,11 @@ final class CommandPaletteOverlay {
                 palette.onSurfaceVariant, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
 
         if (!query.isEmpty()) {
-            float clearX = escX - 22f;
-            Render2D.drawText(vg, "×", clearX + 8f, modalY + 21f, 12f,
+            clearBtnX = escX - 22f;
+            Render2D.drawText(vg, "×", clearBtnX + 8f, modalY + 21f, 12f,
                     palette.onSurfaceVariant, NanoVG.NVG_ALIGN_CENTER | NanoVG.NVG_ALIGN_MIDDLE);
+        } else {
+            clearBtnX = 0f;
         }
 
         float textRightLimit = query.isEmpty() ? (escX - 8f) : (escX - 26f);

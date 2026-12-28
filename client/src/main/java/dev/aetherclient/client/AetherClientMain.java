@@ -78,6 +78,7 @@ import java.util.List;
  */
 public final class AetherClientMain {
     public static final long CLIENT_START_TIME = System.currentTimeMillis();
+    private static final long START_NANOS = System.nanoTime();
     private static volatile AetherClientMain instance;
     private static volatile long currentFrameId = 0L;
 
@@ -372,7 +373,7 @@ public final class AetherClientMain {
         syncBridgeFlags();
 
         if (moduleManager.customSky.isEnabled()) {
-            float tSec = (float) (nowNs / 1_000_000_000.0);
+            float tSec = (float) ((nowNs - START_NANOS) * 1.0e-9);
             AetherBridge.setCustomSkyColors(
                     true,
                     moduleManager.customSky.getTopColor(tSec),
@@ -382,7 +383,7 @@ public final class AetherClientMain {
             AetherBridge.setCustomSkyColors(false, 0, 0);
         }
 
-        HitColorApplier.update(mc, moduleManager.hitColor, palette, (float) (nowNs / 1_000_000_000.0));
+        HitColorApplier.update(mc, moduleManager.hitColor, palette, (float) ((nowNs - START_NANOS) * 1.0e-9));
 
         // Clean screenshot overlay suppression
         if (moduleManager.screenshotPro.shouldSuppressOverlayNow()) {
@@ -720,7 +721,7 @@ public final class AetherClientMain {
         }
 
         matrices.push();
-        float timeSec = (float) (System.nanoTime() / 1_000_000_000.0);
+        float timeSec = (float) ((System.nanoTime() - START_NANOS) * 1.0e-9);
         float phase = (stateObj instanceof ItemEntityRenderState state) ? state.uniqueOffset : 0f;
 
         if (ip.bobbing.isEnabled()) {
@@ -799,8 +800,10 @@ public final class AetherClientMain {
         int panic = panicVal != null ? panicVal : GLFW.GLFW_KEY_UNKNOWN;
         if (action == GLFW.GLFW_PRESS) {
             int mods = ki.modifiers();
-            if ((key == GLFW.GLFW_KEY_DELETE && (mods & GLFW.GLFW_MOD_CONTROL) != 0 && (mods & GLFW.GLFW_MOD_SHIFT) != 0)
-                    || (panic > 0 && key == panic)) {
+            boolean ctrlShiftDel = key == GLFW.GLFW_KEY_DELETE
+                    && (mods & GLFW.GLFW_MOD_CONTROL) != 0 && (mods & GLFW.GLFW_MOD_SHIFT) != 0;
+            boolean canTriggerPanic = mc.currentScreen == null && !clickGuiController.isCapturingTextOrBind();
+            if (ctrlShiftDel || (canTriggerPanic && panic > 0 && key == panic)) {
                 unloadRequested = true;
                 performUnload(mc);
                 return true;
@@ -920,9 +923,20 @@ public final class AetherClientMain {
         }
 
         if (action == GLFW.GLFW_PRESS && mc.currentScreen == null && !clickGuiController.isOpen()) {
+            Integer panicVal = moduleManager.clickGui.panicKey.getValue();
+            if (panicVal != null && panicVal == mouseKeycode) {
+                unloadRequested = true;
+                performUnload(mc);
+                return true;
+            }
             keystrokesHud.recordMouseClick(button);
             stopwatchHud.onKey(mouseKeycode, action, 0);
-            handleModuleBindPress(mc, mouseKeycode);
+            if (moduleManager.invArranger.onKey(mouseKeycode, action)
+                    || moduleManager.maceHelper.onKey(mouseKeycode, action)
+                    || moduleManager.autoText.onKey(mc, mouseKeycode, action)
+                    || handleModuleBindPress(mc, mouseKeycode)) {
+                return true;
+            }
 
             if (button == 0 && mc.crosshairTarget instanceof EntityHitResult ehr) {
                 targetHud.onAttackEntity(ehr.getEntity());
@@ -962,12 +976,15 @@ public final class AetherClientMain {
                     }
                     soundEngine.playClick(mc, moduleManager.clickGui.uiSounds.isEnabled(),
                             moduleManager.clickGui.soundVolume.asFloat());
+                    return true;
                 } else if (moduleManager.zoom.isEnabled() && moduleManager.zoom.smoothScrollZoom.isEnabled()) {
                     moduleManager.zoom.resetScrollZoom();
                     soundEngine.playClick(mc, moduleManager.clickGui.uiSounds.isEnabled(),
                             moduleManager.clickGui.soundVolume.asFloat());
+                    return true;
                 } else if (moduleManager.clickPearl.middleClick.isEnabled()) {
                     moduleManager.clickPearl.triggerThrow(mc);
+                    return true;
                 }
             }
         }

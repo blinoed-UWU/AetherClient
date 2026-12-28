@@ -805,6 +805,19 @@ object InstanceManager {
         if (ramAllocationMb > 0) {
             upsertGeneralKey(lines, generalIdx, findNextSection(lines, generalIdx), "OverrideMemory", "true")
             upsertGeneralKey(lines, generalIdx, findNextSection(lines, generalIdx), "MaxMemAlloc", ramAllocationMb.toString())
+            // Strip any conflicting -Xmx flag inside JvmArgs so MaxMemAlloc wins cleanly
+            val nextAfterMem = findNextSection(lines, generalIdx)
+            for (i in (generalIdx + 1) until nextAfterMem) {
+                val t = lines[i].trim()
+                if (t.startsWith("JvmArgs=")) {
+                    val curArgs = unwrapQSettingsJvmArgs(t.substringAfter("JvmArgs=").trim())
+                    val stripped = curArgs.replace(xmxRegex, "").replace(Regex("""\s+"""), " ").trim()
+                    if (stripped != curArgs) {
+                        lines[i] = "JvmArgs=${escapeQSettings(stripped)}"
+                    }
+                    break
+                }
+            }
         }
         if (gcPreset != GcPreset.PRESERVE) {
             val nextIdx = findNextSection(lines, generalIdx)

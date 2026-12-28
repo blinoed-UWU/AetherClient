@@ -1,0 +1,34 @@
+name: Bug report
+description: Report a crash, visual defect, or incorrect module/launcher behavior
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: AetherClient / Launcher version
+      placeholder: v1.3.1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Linux (AppImage)
+        - Windows (EXE)
+        - Universal JAR
+        - Web Studio
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Please share exact steps, launcher/modpack, and active modules.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error message
+      render: text

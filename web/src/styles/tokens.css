@@ -29,8 +29,8 @@
   --bg-control: rgba(255, 255, 255, 0.065);
 
   --fg-primary: #f2f4fa;
-  --fg-secondary: #a1a9bd;
-  --fg-muted: #768099;
+  --fg-secondary: #b0b8cc;
+  --fg-muted: #949eb8;
 
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.14);
@@ -57,8 +57,8 @@
   --bg-control: rgba(15, 23, 42, 0.055);
 
   --fg-primary: #101420;
-  --fg-secondary: #4a5368;
-  --fg-muted: #667085;
+  --fg-secondary: #3f485c;
+  --fg-muted: #525c72;
 
   --border-subtle: rgba(15, 23, 42, 0.09);
   --border-strong: rgba(15, 23, 42, 0.15);

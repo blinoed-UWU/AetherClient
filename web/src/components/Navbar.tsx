@@ -34,9 +34,11 @@ export function Navbar() {
           <img
             src="./aether_logo.png"
             alt="AetherClient"
+            width={32}
+            height={32}
             className="w-8 h-8 rounded-lg object-cover border border-[var(--border-strong)]"
           />
-          <div className="leading-tight">
+          <div className="leading-tight" translate="no">
             <span className="font-display text-sm font-semibold tracking-tight block">AetherClient</span>
             <span className="text-[10.5px] font-mono-num text-[var(--fg-muted)] block">v{CATALOG.meta.version} · Fabric 1.21.11</span>
           </div>
@@ -96,6 +98,7 @@ export function Navbar() {
           <button
             type="button"
             onClick={() => setLang(lang === 'RU' ? 'EN' : 'RU')}
+            aria-label={tr('Переключить язык интерфейса', 'Switch UI language')}
             className="aether-btn h-8 px-2.5 rounded-lg bg-[var(--bg-control)] border border-[var(--border-subtle)] font-mono-num text-[11.5px] font-semibold text-[var(--fg-primary)] hover:border-[var(--aether-accent)] cursor-pointer"
           >
             {lang}

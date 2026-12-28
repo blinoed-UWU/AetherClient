@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
@@ -60,6 +61,7 @@ public final class AetherAgentMain {
     );
 
     private static final Object LOCK = new Object();
+    private static final AtomicLong SESSION_GENERATION = new AtomicLong(0L);
 
     private static volatile Path extractedDir;
     private static volatile boolean shutdownHookRegistered = false;
@@ -224,24 +226,30 @@ public final class AetherAgentMain {
                 nanovgLoader
         );
         activeClientLoader = clientLoader;
-        bridgeClass.getMethod("setUnloadHandler", Runnable.class).invoke(null, (Runnable) AetherAgentMain::onClientUnloaded);
+        final long myGen = SESSION_GENERATION.incrementAndGet();
+        bridgeClass.getMethod("setUnloadHandler", Runnable.class)
+                .invoke(null, (Runnable) () -> onClientUnloaded(myGen));
 
         final String safeArgs = agentArgs == null ? "" : agentArgs;
         final Class<?> entry = Class.forName("dev.aetherclient.client.AetherClientMain", true, clientLoader);
         final Method bootstrapMethod = entry.getMethod("bootstrap", String.class);
         final AtomicBoolean booted = new AtomicBoolean(false);
+        final AtomicBoolean fatalFailed = new AtomicBoolean(false);
 
         Class<?> frameHookIface = Class.forName("dev.aetherclient.bridge.AetherBridge$FrameRenderHook", true, null);
         Object deferredHook = Proxy.newProxyInstance(
                 null,
                 new Class<?>[]{frameHookIface},
                 (proxy, method, args) -> {
-                    if ("onFrameRender".equals(method.getName()) && booted.compareAndSet(false, true)) {
+                    if ("onFrameRender".equals(method.getName())
+                            && !fatalFailed.get()
+                            && booted.compareAndSet(false, true)) {
                         try {
                             bootstrapMethod.invoke(null, safeArgs);
                         } catch (Throwable t) {
-                            booted.set(false);
-                            System.err.println("[AetherAgent] Render-thread bootstrap failed:");
+                            fatalFailed.set(true);
+                            recordLastError(t);
+                            System.err.println("[AetherAgent] Render-thread bootstrap failed (halting retries):");
                             t.printStackTrace(System.err);
                         }
                     }
@@ -251,7 +259,7 @@ public final class AetherAgentMain {
         bridgeClass.getMethod("setFrameRenderHook", frameHookIface).invoke(null, deferredHook);
     }
 
-    private static void onClientUnloaded() {
+    private static void onClientUnloaded(long expectedGen) {
         Thread gcThread = new Thread(() -> {
             try {
                 Thread.sleep(60L);
@@ -259,6 +267,9 @@ public final class AetherAgentMain {
                 Thread.currentThread().interrupt();
             }
             synchronized (LOCK) {
+                if (SESSION_GENERATION.get() != expectedGen) {
+                    return; // A newer attach/boot generation started before GC thread ran; abort teardown
+                }
                 Class<?> bridgeCheck = findBridgeClass();
                 if (bridgeCheck != null) {
                     try {
@@ -464,6 +475,7 @@ public final class AetherAgentMain {
 
         URLClassLoader asmLoader = new URLClassLoader(urls.toArray(URL[]::new), ClassLoader.getPlatformClassLoader());
         ClassFileTransformer transformer = null;
+        List<Class<?>> transformedClasses = new ArrayList<>();
         try {
             Class<?> transformerClass = Class.forName(
                     "dev.aetherclient.agent.transformer.AetherClassTransformer",
@@ -492,6 +504,7 @@ public final class AetherAgentMain {
             for (Class<?> cls : toRetransform) {
                 try {
                     inst.retransformClasses(cls);
+                    transformedClasses.add(cls);
                     succeeded++;
                 } catch (Throwable clsErr) {
                     System.err.println("[AetherAgent] Failed to retransform " + cls.getName() + ": " + clsErr);
@@ -514,6 +527,12 @@ public final class AetherAgentMain {
                 try {
                     inst.removeTransformer(transformer);
                 } catch (Throwable ignored) {}
+                // Revert any classes that were already transformed before the failure
+                for (Class<?> cls : transformedClasses) {
+                    try {
+                        inst.retransformClasses(cls);
+                    } catch (Throwable ignored) {}
+                }
             }
             try {
                 asmLoader.close();

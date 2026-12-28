@@ -372,7 +372,7 @@ final class GuiContext {
     }
 
     boolean isHoveredClipped(float x, float y, float w, float h, float clipTop, float clipBottom) {
-        if (contextModule != null) {
+        if (!hitsEnabled || contextModule != null) {
             return false;
         }
         float clampedTop = Math.max(y, clipTop);
@@ -479,7 +479,7 @@ final class GuiContext {
             float x, float y, float w, float h,
             String value, String placeholder, boolean focused
     ) {
-        boolean hov = Render2D.isHovered(mouseX, mouseY, x, y, w, h);
+        boolean hov = hitsEnabled && Render2D.isHovered(mouseX, mouseY, x, y, w, h);
         int bg = focused
                 ? (palette.darkMode ? 0x20FFFFFF : 0xD4FFFFFF)
                 : (hov ? (palette.darkMode ? 0x16FFFFFF : 0xA8FFFFFF) : (palette.darkMode ? 0x10FFFFFF : 0x7AFFFFFF));
@@ -515,7 +515,7 @@ final class GuiContext {
             String label, boolean primary, boolean danger,
             float cx, float cy
     ) {
-        boolean hov = Render2D.isHovered(cx, cy, x, y, w, h);
+        boolean hov = (hudEditMode || hitsEnabled) && Render2D.isHovered(cx, cy, x, y, w, h);
         int bg;
         int fg;
         if (primary) {

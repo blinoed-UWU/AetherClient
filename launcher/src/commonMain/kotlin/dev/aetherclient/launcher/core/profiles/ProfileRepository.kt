@@ -18,7 +18,6 @@ import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Base64
@@ -55,7 +54,6 @@ object ProfileRepository {
         "block_overlay" to "VISUAL",
         "chams" to "VISUAL",
         "esp" to "VISUAL",
-        "glint_customizer" to "VISUAL",
         "hitboxes" to "VISUAL",
         "hole_esp" to "VISUAL",
         "item_esp" to "VISUAL",
@@ -72,7 +70,6 @@ object ProfileRepository {
         "notifications" to "HUD",
         "saturation_overlay" to "HUD",
         "scoreboard" to "HUD",
-        "scrollable_tooltips" to "HUD",
         "shulker_preview" to "HUD",
         "tablist" to "HUD",
         "targethud" to "HUD",
@@ -134,7 +131,6 @@ object ProfileRepository {
         "name_protect" to "CLIENT",
         "no_render" to "CLIENT",
         "screenshot_pro" to "CLIENT",
-        "sound_mixer" to "CLIENT",
         "unhook" to "CLIENT"
     )
 

@@ -273,54 +273,57 @@ public final class AetherBridge {
         chatReceiveHook = receive;
     }
 
-    public static synchronized void clearHooks() {
-        frameRenderHook = null;
-        hudRenderHook = null;
-        clientTickHook = null;
-        keyHook = null;
-        mouseButtonHook = null;
-        cursorPosHook = null;
-        mouseScrollHook = null;
-        charHook = null;
-        swingOffsetHook = null;
-        equipOffsetHook = null;
-        fovHook = null;
-        fovMultiplierHook = null;
-        entityLookHook = null;
-        cameraUpdateHook = null;
-        hurtCamHook = null;
-        floatingItemHook = null;
-        fireOverlayHook = null;
-        timeHook = null;
-        weatherGradientHook = null;
-        swingDurationHook = null;
-        itemPhysicsHook = null;
-        chatSendHook = null;
-        chatReceiveHook = null;
-        handledTooltipHook = null;
+    public static void clearHooks() {
+        Runnable handler;
+        synchronized (AetherBridge.class) {
+            frameRenderHook = null;
+            hudRenderHook = null;
+            clientTickHook = null;
+            keyHook = null;
+            mouseButtonHook = null;
+            cursorPosHook = null;
+            mouseScrollHook = null;
+            charHook = null;
+            swingOffsetHook = null;
+            equipOffsetHook = null;
+            fovHook = null;
+            fovMultiplierHook = null;
+            entityLookHook = null;
+            cameraUpdateHook = null;
+            hurtCamHook = null;
+            floatingItemHook = null;
+            fireOverlayHook = null;
+            timeHook = null;
+            weatherGradientHook = null;
+            swingDurationHook = null;
+            itemPhysicsHook = null;
+            chatSendHook = null;
+            chatReceiveHook = null;
+            handledTooltipHook = null;
 
-        customSkyActive = false;
-        customSkyTopColor = 0;
-        customSkyBottomColor = 0;
-        lastEffectiveFov = 0f;
-        hideScoreboard = false;
-        hideTabList = false;
-        hideCrosshair = false;
-        hideUnderwaterOverlay = false;
-        hidePortalOverlay = false;
-        hideNauseaOverlay = false;
-        hidePumpkinOverlay = false;
-        hideBossBar = false;
-        hideVanillaPotions = false;
-        hideVanillaHotbar = false;
-        hideVanillaNametags = false;
-        hideVanillaBlockOutline = false;
-        itemSpinAngle = 0f;
-        initialized = false;
-        System.clearProperty("aether.client.active");
+            customSkyActive = false;
+            customSkyTopColor = 0;
+            customSkyBottomColor = 0;
+            lastEffectiveFov = 0f;
+            hideScoreboard = false;
+            hideTabList = false;
+            hideCrosshair = false;
+            hideUnderwaterOverlay = false;
+            hidePortalOverlay = false;
+            hideNauseaOverlay = false;
+            hidePumpkinOverlay = false;
+            hideBossBar = false;
+            hideVanillaPotions = false;
+            hideVanillaHotbar = false;
+            hideVanillaNametags = false;
+            hideVanillaBlockOutline = false;
+            itemSpinAngle = 0f;
+            initialized = false;
+            System.clearProperty("aether.client.active");
 
-        Runnable handler = unloadHandler;
-        unloadHandler = null;
+            handler = unloadHandler;
+            unloadHandler = null;
+        }
         if (handler != null) {
             try {
                 handler.run();

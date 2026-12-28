@@ -253,8 +253,8 @@ final class ModuleSettingsView {
             String title = s.getGroup();
             SettingGroup grp = byDisplayTitle.get(title);
             if (grp == null) {
-                // Stable key anchored on module ID + first setting ID so RU <-> EN toggle preserves collapse state
-                String stableKey = m.getId() + "::grp::" + s.getId();
+                // Stable key anchored on module ID + canonical group key so RU <-> EN toggle & visibleIf flips preserve collapse state
+                String stableKey = m.getId() + "::grp::" + s.getGroupKey();
                 grp = new SettingGroup(stableKey, title, new ArrayList<>(8));
                 byDisplayTitle.put(title, grp);
                 groupsScratch.add(grp);

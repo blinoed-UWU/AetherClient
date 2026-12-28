@@ -79,6 +79,7 @@ public final class ZoomModule extends Module {
         zoomBlend += (target - zoomBlend) * factor;
         if (!isEnabled() && zoomBlend < 0.002f) {
             zoomBlend = 0f;
+            dynamicTargetFov = -1.0;
         }
     }
 
@@ -123,6 +124,6 @@ public final class ZoomModule extends Module {
 
     @Override
     protected void onDisable() {
-        dynamicTargetFov = -1.0;
+        // Keep dynamicTargetFov until zoomBlend decays in updateFrame() so FOV eases out smoothly
     }
 }

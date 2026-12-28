@@ -92,7 +92,8 @@ export function GameSceneCanvas() {
       const rect = canvas.getBoundingClientRect();
       const w = rect.width;
       const h = rect.height;
-      const t = reduceMotion ? 0 : (now - startTime) * 0.001;
+      const isPaused = reduceMotion || st.canvasPaused;
+      const t = isPaused ? 0 : (now - startTime) * 0.001;
       const palette = SCENES[st.sceneMode];
 
       const customSkyOn = st.enabledModules.custom_sky;
@@ -138,17 +139,20 @@ export function GameSceneCanvas() {
       ctx.roundRect(moonX - 16 * sunScale, moonY - 16 * sunScale, 32 * sunScale, 32 * sunScale, 4);
       ctx.fill();
 
-      // Twinkling stars
-      const twinkle = customSkyOn ? Number(st.getSettingValue('custom_sky', 'star_twinkle_speed') || 1.2) : 0.6;
-      for (const s of stars) {
-        const a = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * twinkle + s.phase));
-        ctx.fillStyle = `rgba(255,255,255,${a.toFixed(2)})`;
-        ctx.fillRect(s.x * w, s.y * h, s.r, s.r);
+      // Twinkling stars (exact key twinkle_spd & stars toggle)
+      const starsOn = !customSkyOn || Boolean(st.getSettingValue('custom_sky', 'stars') ?? true);
+      const twinkle = customSkyOn ? Number(st.getSettingValue('custom_sky', 'twinkle_spd') || 1.2) : 0.6;
+      if (starsOn) {
+        for (const s of stars) {
+          const a = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * twinkle + s.phase));
+          ctx.fillStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+          ctx.fillRect(s.x * w, s.y * h, s.r, s.r);
+        }
       }
 
-      // Animated Aurora ribbons when CustomSky is active
-      if (customSkyOn && (st.sceneMode === 'aurora' || st.sceneMode === 'end' || Boolean(st.getSettingValue('custom_sky', 'aurora_wave')))) {
-        const auroraSpd = Number(st.getSettingValue('custom_sky', 'aurora_speed') || 1);
+      // Animated Aurora ribbons when CustomSky is active (exact keys: aurora, aurora_spd)
+      if (customSkyOn && (Boolean(st.getSettingValue('custom_sky', 'aurora')) || st.sceneMode === 'aurora' || st.sceneMode === 'end')) {
+        const auroraSpd = Number(st.getSettingValue('custom_sky', 'aurora_spd') || 1);
         for (let band = 0; band < 3; band++) {
           ctx.beginPath();
           const baseY = h * (0.20 + band * 0.085);
@@ -328,23 +332,25 @@ export function GameSceneCanvas() {
         }
       }
 
-      // 3D Waypoints markers
+      // 3D Waypoints markers (render ALL waypoints, not just first 3)
       if (st.enabledModules.waypoints) {
-        st.waypoints.slice(0, 3).forEach((wp, idx) => {
-          const wx = w * (0.21 + idx * 0.30);
-          const wy = h * (0.48 - (idx % 2) * 0.08);
-          ctx.fillStyle = 'rgba(10,12,20,0.68)';
+        st.waypoints.forEach((wp, idx) => {
+          const col = idx % 4;
+          const row = Math.floor(idx / 4);
+          const wx = w * (0.16 + col * 0.225);
+          const wy = h * (0.48 - (col % 2) * 0.08 + row * 0.075);
+          ctx.fillStyle = 'rgba(10,12,20,0.72)';
           ctx.strokeStyle = wp.color + 'cc';
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.roundRect(wx - 44, wy - 12, 88, 22, 6);
+          ctx.roundRect(wx - 48, wy - 12, 96, 22, 6);
           ctx.fill();
           ctx.stroke();
           ctx.fillStyle = '#f3f5fc';
           ctx.font = '600 10px Manrope, sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(`${wp.name} · ${84 + idx * 42}m`, wx, wy - 1);
+          ctx.fillText(`${wp.name.slice(0, 12)} · ${84 + idx * 42}m`, wx, wy - 1);
         });
       }
 
@@ -357,7 +363,8 @@ export function GameSceneCanvas() {
         const len = Number(st.getSettingValue('crosshair', 'size') || 7);
         const gap = Number(st.getSettingValue('crosshair', 'gap') || 4);
         const thick = Math.max(1.2, Number(st.getSettingValue('crosshair', 'thickness') || 1.8));
-        ctx.strokeStyle = accent;
+        const dotOn = Boolean(st.getSettingValue('crosshair', 'center_dot'));
+        ctx.strokeStyle = String(st.getSettingValue('crosshair', 'color') || accent);
         ctx.lineWidth = thick;
         ctx.beginPath();
         ctx.moveTo(cx - gap - len, cy); ctx.lineTo(cx - gap, cy);
@@ -365,11 +372,19 @@ export function GameSceneCanvas() {
         ctx.moveTo(cx, cy - gap - len); ctx.lineTo(cx, cy - gap);
         ctx.moveTo(cx, cy + gap); ctx.lineTo(cx, cy + gap + len);
         ctx.stroke();
+        if (dotOn) {
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(cx, cy, Math.max(1.2, Number(st.getSettingValue('crosshair', 'dot_radius') || 1.6)), 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
-      // Low HP / Totem flash vignette
-      if (st.simHp <= 9 || st.simTotemFlash > 0) {
-        const vigCol = st.simTotemFlash > 0 ? 'rgba(251, 191, 36, 0.34)' : 'rgba(251, 113, 133, 0.36)';
+      // Low HP / Totem flash vignette (respects module toggles)
+      const totemFlash = st.simTotemFlash > 0 && st.enabledModules.totem_effects !== false;
+      const dmgVig = st.simHp <= 9 && st.enabledModules.damage_vignette !== false;
+      if (dmgVig || totemFlash) {
+        const vigCol = totemFlash ? 'rgba(251, 191, 36, 0.34)' : 'rgba(251, 113, 133, 0.36)';
         const vGrad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.65);
         vGrad.addColorStop(0, 'transparent');
         vGrad.addColorStop(1, vigCol);
@@ -377,9 +392,7 @@ export function GameSceneCanvas() {
         ctx.fillRect(0, 0, w, h);
       }
 
-      if (!reduceMotion) {
-        rafId = requestAnimationFrame(draw);
-      }
+      rafId = requestAnimationFrame(draw);
     };
 
     rafId = requestAnimationFrame(draw);

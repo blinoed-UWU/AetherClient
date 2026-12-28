@@ -89,7 +89,7 @@ final class WaypointsTab {
         float chip1W = Math.max(108f, Render2D.measureTextBold(vg, curChipLabel, 9.0f) + 26f);
         float chip2W = Math.max(104f, Render2D.measureTextBold(vg, allChipLabel, 9.0f) + 26f);
 
-        boolean c1Hov = Render2D.isHovered(ctx.mouseX, ctx.mouseY, x, filterY, chip1W, filterH);
+        boolean c1Hov = ctx.hitsEnabled && Render2D.isHovered(ctx.mouseX, ctx.mouseY, x, filterY, chip1W, filterH);
         Render2D.drawGlassChip(vg, curChipLabel, IconType.WAYPOINT, x, filterY, chip1W, filterH, 6.5f,
                 effectiveCurrentOnly, c1Hov ? 1f : 0f, palette);
         ctx.addClick(x, filterY, chip1W, filterH, () -> {
@@ -99,7 +99,7 @@ final class WaypointsTab {
         });
 
         float chip2X = x + chip1W + 6f;
-        boolean c2Hov = Render2D.isHovered(ctx.mouseX, ctx.mouseY, chip2X, filterY, chip2W, filterH);
+        boolean c2Hov = ctx.hitsEnabled && Render2D.isHovered(ctx.mouseX, ctx.mouseY, chip2X, filterY, chip2W, filterH);
         Render2D.drawGlassChip(vg, allChipLabel, IconType.WORLD, chip2X, filterY, chip2W, filterH, 6.5f,
                 !effectiveCurrentOnly, c2Hov ? 1f : 0f, palette);
         ctx.addClick(chip2X, filterY, chip2W, filterH, () -> {

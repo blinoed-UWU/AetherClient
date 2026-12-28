@@ -64,11 +64,8 @@ final class FriendsTab {
                 }
                 String name = p.getName().getString();
                 nearbyOnlineLower.add(name.toLowerCase(Locale.ROOT));
-                if (!fm.isFriend(name) && !nearbyUnfriended.contains(name)) {
+                if (!fm.isFriend(name) && nearbyUnfriended.size() < 6 && !nearbyUnfriended.contains(name)) {
                     nearbyUnfriended.add(name);
-                    if (nearbyUnfriended.size() >= 6) {
-                        break;
-                    }
                 }
             }
             if (!nearbyUnfriended.isEmpty()) {

@@ -63,6 +63,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -94,7 +99,6 @@ import org.jetbrains.compose.resources.painterResource
 
 object AetherMotion {
     val EaseOutStrong = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
-    val EaseInOutStrong = CubicBezierEasing(0.77f, 0f, 0.175f, 1f)
 }
 
 enum class BannerTone {
@@ -280,29 +284,6 @@ fun LiquidGlassCard(
             modifier = Modifier.background(fillBrush),
             content = content
         )
-    }
-}
-
-/**
- * Quiet borderless/hairline tonal surface for sub-sections inside a LiquidGlassCard,
- * eliminating triple-nested identical outlines.
- */
-@Composable
-fun TonalSurfaceStrip(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = 10.dp,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val ext = LocalAetherColors.current
-    val fill = if (ext.isDark) Color.White.copy(alpha = 0.035f) else Color.Black.copy(alpha = 0.028f)
-    val rim = if (ext.isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.045f)
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(cornerRadius),
-        color = fill,
-        border = BorderStroke(0.75.dp, rim)
-    ) {
-        Column(content = content)
     }
 }
 
@@ -522,12 +503,17 @@ fun AetherSwitch(
         modifier = modifier
             .width(38.dp)
             .height(22.dp)
+            .semantics {
+                role = Role.Switch
+                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+            }
             .clip(CircleShape)
             .background(trackColor.copy(alpha = if (enabled) 1f else 0.45f))
             .border(1.dp, borderColor, CircleShape)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .clickable(
                 enabled = enabled,
+                role = Role.Switch,
                 interactionSource = interaction,
                 indication = null
             ) { onCheckedChange(!checked) },
@@ -732,6 +718,7 @@ fun AetherSegmentChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    enabled: Boolean = true,
     horizontalPadding: Dp = 8.dp,
     verticalPadding: Dp = 5.5.dp
 ) {
@@ -741,29 +728,34 @@ fun AetherSegmentChip(
     val pressed by interaction.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed && !ext.reducedMotion) 0.96f else 1f,
+        targetValue = if (enabled && pressed && !ext.reducedMotion) 0.96f else 1f,
         animationSpec = tween(120, easing = AetherMotion.EaseOutStrong)
     )
     val bg by animateColorAsState(
         targetValue = when {
             selected -> MaterialTheme.colorScheme.secondaryContainer
-            hovered -> MaterialTheme.colorScheme.surfaceContainerHigh
-            else -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.55f)
+            enabled && hovered -> MaterialTheme.colorScheme.surfaceContainerHigh
+            else -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = if (enabled) 0.55f else 0.35f)
         },
         animationSpec = tween(140)
     )
     val border by animateColorAsState(
         targetValue = when {
             selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            hovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+            enabled && hovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
             else -> ext.chipBorder
         },
         animationSpec = tween(140)
     )
-    val fg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val fg = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     Surface(
         onClick = onClick,
+        enabled = enabled,
         interactionSource = interaction,
         shape = RoundedCornerShape(8.dp),
         color = bg,
@@ -773,7 +765,7 @@ fun AetherSegmentChip(
                 scaleX = scale
                 scaleY = scale
             }
-            .pointerHoverIcon(PointerIcon.Hand)
+            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding),

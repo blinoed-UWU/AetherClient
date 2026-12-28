@@ -190,7 +190,7 @@ final class HudEditorOverlay {
                 if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
                     NumberSetting sc = inspectedHud.getScaleSetting();
                     if (sc != null && Render2D.isHovered(ctx.hudMouseX, ctx.hudMouseY,
-                            inspScaleTrackX - 6f, inspY + 54f, inspScaleTrackW + 12f, 22f)) {
+                            inspScaleTrackX - 6f, inspY + 68f, inspScaleTrackW + 12f, 18f)) {
                         draggingInspectorScale = true;
                         GuiContext.updateSliderFromCursor(sc, inspScaleTrackX, inspScaleTrackW, ctx.hudMouseX);
                         return true;
@@ -494,8 +494,7 @@ final class HudEditorOverlay {
             float eh = el.getScaledHeight();
             boolean dragging = el == draggingHud;
             boolean selected = ctx.hudEditMode && (el == selectedHud || el == inspectedHud);
-            boolean hovered = Render2D.isHovered(ctx.hudMouseX, ctx.hudMouseY, ex - 2f, ey - 20f, ew + 4f, eh + 24f)
-                    && Render2D.isHovered(ctx.hudMouseX, ctx.hudMouseY, ex - 2f, ey - 2f, ew + 22f, eh + 4f);
+            boolean hovered = Render2D.isHovered(ctx.hudMouseX, ctx.hudMouseY, ex - 2f, ey - 20f, ew + 24f, eh + 24f);
 
             int strokeCol = dragging
                     ? palette.primary
@@ -623,7 +622,7 @@ final class HudEditorOverlay {
         }));
 
         // 2. Rule-of-Thirds & Center Grid Toggle
-        float gridBtnW = 48f;
+        float gridBtnW = 62f;
         float gridBtnX = drawerBtnX + drawerBtnW + 5f;
         boolean gridHov = Render2D.isHovered(ctx.hudMouseX, ctx.hudMouseY, gridBtnX, btnY, gridBtnW, btnH);
         Render2D.drawGlassChip(vg, I18n.tr("Сетка", "Grid"), IconType.GRID,

@@ -73,21 +73,23 @@ final class InfoTab {
             }
         }
 
-        float statY = y + 72f;
+        Render2D.pushScissor(vg, x + 2f, y + 2f, Math.max(20f, leftW - 4f), Math.max(20f, h - 4f));
+        float rowGap = h < 252f ? 22f : 28f;
+        float statY = h < 252f ? y + 60f : y + 72f;
         drawInfoStatRow(vg, palette, x + 14f, statY, leftW - 28f, "FPS", fps + " fps");
-        drawInfoStatRow(vg, palette, x + 14f, statY + 28f, leftW - 28f, I18n.tr("Пинг", "Ping"), ping + " ms");
-        drawInfoStatRow(vg, palette, x + 14f, statY + 56f, leftW - 28f,
+        drawInfoStatRow(vg, palette, x + 14f, statY + rowGap, leftW - 28f, I18n.tr("Пинг", "Ping"), ping + " ms");
+        drawInfoStatRow(vg, palette, x + 14f, statY + rowGap * 2f, leftW - 28f,
                 I18n.tr("Активные модули", "Active Modules"),
                 activeCount + " / " + ctx.moduleManager.getModules().size());
-        drawInfoStatRow(vg, palette, x + 14f, statY + 84f, leftW - 28f,
+        drawInfoStatRow(vg, palette, x + 14f, statY + rowGap * 3f, leftW - 28f,
                 I18n.tr("Профиль", "Active Profile"),
                 ctx.configManager.getActiveConfigName());
-        drawInfoStatRow(vg, palette, x + 14f, statY + 112f, leftW - 28f,
+        drawInfoStatRow(vg, palette, x + 14f, statY + rowGap * 4f, leftW - 28f,
                 I18n.tr("Поверхность", "Surface Material"),
                 ctx.moduleManager.clickGui.glassMaterial.getDisplayValue());
 
         // RAM usage bar
-        float ramY = statY + 148f;
+        float ramY = Math.min(y + h - 28f, statY + rowGap * 5f + 8f);
         Render2D.drawText(vg, "JVM RAM", x + 14f, ramY, 8.8f, palette.onSurfaceVariant,
                 NanoVG.NVG_ALIGN_LEFT | NanoVG.NVG_ALIGN_MIDDLE);
         Render2D.drawTextBold(vg, usedMb + " / " + maxMb + " MB", x + leftW - 14f, ramY, 8.8f,
@@ -96,6 +98,7 @@ final class InfoTab {
                 palette.darkMode ? 0x22FFFFFF : 0x1E000000);
         Render2D.drawRoundedRect(vg, x + 14f, ramY + 11f, Math.max(6f, (leftW - 28f) * ramRatio), 5f, 2.5f,
                 ramRatio > 0.85f ? 0xFFF43F5E : palette.primary);
+        Render2D.popScissor(vg);
 
         // Right Card: Dynamic Hotkeys & Dot-Commands Cheat Sheet
         Render2D.drawRoundedRect(vg, rx, y, rightW, h, 10f, palette.darkMode ? 0x0EFFFFFF : 0x7AFFFFFF);

@@ -33,6 +33,7 @@ import dev.aetherclient.client.module.setting.ModeSetting;
 import dev.aetherclient.client.module.setting.NumberSetting;
 import dev.aetherclient.client.module.setting.Setting;
 import dev.aetherclient.client.notify.ToastManager;
+import dev.aetherclient.client.render.HitColorApplier;
 import dev.aetherclient.client.render.WorldToScreen;
 import dev.aetherclient.client.theme.AetherPalette;
 import net.minecraft.util.math.Vec3d;
@@ -428,5 +429,53 @@ class AetherClientAuditTest {
         assertTrue(mm3.esp.isEnabled());
         assertTrue(mm3.esp.favorite);
         assertFalse(mm3.unHook.isEnabled());
+    }
+
+    @Test
+    void hitColorSupportsPulsationAndGradientSecondaryColor() {
+        AetherPalette palette = new AetherPalette(0xFF7C5CFF, true);
+        ModuleManager mm = new ModuleManager();
+        mm.hitColor.palette.setValue("Градиент");
+        mm.hitColor.color.setValue(0xFFFF0000);
+        mm.hitColor.secondaryColor.setValue(0xFF0000FF);
+        mm.hitColor.colorSpeed.setValue(1.0);
+
+        int c0 = HitColorApplier.resolveHitColor(palette, mm.hitColor, 0.0f);
+        int c1 = HitColorApplier.resolveHitColor(palette, mm.hitColor, 0.7f);
+        assertNotEquals(c0, c1, "Gradient HitColor must blend between color and secondaryColor over time");
+
+        int pPeak = HitColorApplier.computeOverlayArgb(0xFFFF0000, 1.0f, "Пульсация", 0.16f);
+        int pDip = HitColorApplier.computeOverlayArgb(0xFFFF0000, 1.0f, "Пульсация", 0.50f);
+        int pPeakAlpha = (pPeak >>> 24) & 0xFF;
+        int pDipAlpha = (pDip >>> 24) & 0xFF;
+        assertNotEquals(pPeakAlpha, pDipAlpha, "Пульсация style must modulate overlay alpha instead of falling through to Solid");
+        assertEquals(255, (HitColorApplier.computeOverlayArgb(0xFFFF0000, 1.0f, "Пульсация", 1.0f) >>> 24) & 0xFF);
+    }
+
+    @Test
+    void zoomModuleDecaysScrollZoomSmoothlyWithoutSnapAndToastTrimsSafely() {
+        ModuleManager mm = new ModuleManager();
+        mm.zoom.targetFov.setValue(24.0);
+        mm.zoom.smoothScrollZoom.setValue(true);
+        mm.zoom.setEnabled(true);
+        for (int i = 0; i < 60; i++) {
+            mm.zoom.updateFrame(0.05f);
+        }
+        assertTrue(mm.zoom.onMouseScroll(4.0));
+        float zoomedFov = mm.zoom.modifyFov(70.0f);
+        assertTrue(zoomedFov < 24.0f, "Scroll zoom should narrow FOV below default target");
+
+        // Releasing zoom must NOT snap back up to 24 deg on the very first fade-out frame
+        mm.zoom.setEnabled(false);
+        mm.zoom.updateFrame(0.01f);
+        float firstFadeFov = mm.zoom.modifyFov(70.0f);
+        assertTrue(firstFadeFov < 24.0f, "Zoom release must ease from scrolled FOV, got " + firstFadeFov);
+
+        // ToastManager overflow trim stays safe
+        ToastManager tm = ToastManager.get();
+        for (int i = 0; i < 20; i++) {
+            tm.push("T" + i, "sub", 0xFF7C5CFF, 2.0f);
+        }
+        assertTrue(tm.hasActive());
     }
 }

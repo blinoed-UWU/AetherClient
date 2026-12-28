@@ -292,7 +292,8 @@ public final class AetherClassTransformer implements ClassFileTransformer {
                 if ("method_55803".equals(name) && "(Lnet/minecraft/class_332;Lnet/minecraft/class_9779;)V".equals(descriptor)) {
                     yield (mv, a, n, d) -> new SuppressAdapter(mv, a, n, d, "shouldHideScoreboard");
                 }
-                if ("method_1736".equals(name) && descriptor.endsWith(")V")) {
+                if ("method_1736".equals(name)
+                        && "(Lnet/minecraft/class_332;Lnet/minecraft/class_9779;)V".equals(descriptor)) {
                     yield (mv, a, n, d) -> new SuppressAdapter(mv, a, n, d, "shouldHideCrosshair");
                 }
                 if ("method_1746".equals(name) && "(Lnet/minecraft/class_332;F)V".equals(descriptor)) {
@@ -636,6 +637,10 @@ public final class AetherClassTransformer implements ClassFileTransformer {
 
     private static final class FireOverlayAdapter extends AdviceAdapter {
         private int stateLocal;
+        private boolean tryActive;
+        private final Label tryStart = new Label();
+        private final Label tryEnd = new Label();
+        private final Label catchHandler = new Label();
 
         FireOverlayAdapter(MethodVisitor mv, int access, String name, String desc) {
             super(Opcodes.ASM9, mv, access, name, desc);
@@ -653,19 +658,37 @@ public final class AetherClassTransformer implements ClassFileTransformer {
             mv.visitJumpInsn(IF_ICMPNE, cont);
             mv.visitInsn(RETURN);
             mv.visitLabel(cont);
+            mv.visitLabel(tryStart);
+            tryActive = true;
         }
 
         @Override
         protected void onMethodExit(int opcode) {
-            if (opcode == RETURN || opcode == ATHROW) {
-                mv.visitVarInsn(ILOAD, stateLocal);
-                mv.visitInsn(ICONST_2);
-                Label skip = new Label();
-                mv.visitJumpInsn(IF_ICMPNE, skip);
-                mv.visitVarInsn(ALOAD, 0);
-                mv.visitMethodInsn(INVOKESTATIC, BRIDGE, "dispatchFireOverlayExit", "(Ljava/lang/Object;)V", false);
-                mv.visitLabel(skip);
+            if (opcode == RETURN) {
+                emitFireExitIfPushed();
             }
+        }
+
+        @Override
+        public void visitMaxs(int maxStack, int maxLocals) {
+            if (tryActive) {
+                mv.visitLabel(tryEnd);
+                mv.visitLabel(catchHandler);
+                emitFireExitIfPushed();
+                mv.visitInsn(ATHROW);
+                mv.visitTryCatchBlock(tryStart, tryEnd, catchHandler, null);
+            }
+            super.visitMaxs(maxStack, maxLocals);
+        }
+
+        private void emitFireExitIfPushed() {
+            mv.visitVarInsn(ILOAD, stateLocal);
+            mv.visitInsn(ICONST_2);
+            Label skip = new Label();
+            mv.visitJumpInsn(IF_ICMPNE, skip);
+            mv.visitVarInsn(ALOAD, 0);
+            mv.visitMethodInsn(INVOKESTATIC, BRIDGE, "dispatchFireOverlayExit", "(Ljava/lang/Object;)V", false);
+            mv.visitLabel(skip);
         }
     }
 
@@ -705,6 +728,10 @@ public final class AetherClassTransformer implements ClassFileTransformer {
 
     private static final class ItemPhysicsAdapter extends AdviceAdapter {
         private int pushedLocal;
+        private boolean tryActive;
+        private final Label tryStart = new Label();
+        private final Label tryEnd = new Label();
+        private final Label catchHandler = new Label();
 
         ItemPhysicsAdapter(MethodVisitor mv, int access, String name, String desc) {
             super(Opcodes.ASM9, mv, access, name, desc);
@@ -723,18 +750,36 @@ public final class AetherClassTransformer implements ClassFileTransformer {
                     false
             );
             mv.visitVarInsn(ISTORE, pushedLocal);
+            mv.visitLabel(tryStart);
+            tryActive = true;
         }
 
         @Override
         protected void onMethodExit(int opcode) {
-            if (opcode == RETURN || opcode == ATHROW) {
-                mv.visitVarInsn(ILOAD, pushedLocal);
-                Label skip = new Label();
-                mv.visitJumpInsn(IFEQ, skip);
-                mv.visitVarInsn(ALOAD, 2);
-                mv.visitMethodInsn(INVOKESTATIC, BRIDGE, "dispatchItemEntityRenderExit", "(Ljava/lang/Object;)V", false);
-                mv.visitLabel(skip);
+            if (opcode == RETURN) {
+                emitItemExitIfPushed();
             }
+        }
+
+        @Override
+        public void visitMaxs(int maxStack, int maxLocals) {
+            if (tryActive) {
+                mv.visitLabel(tryEnd);
+                mv.visitLabel(catchHandler);
+                emitItemExitIfPushed();
+                mv.visitInsn(ATHROW);
+                mv.visitTryCatchBlock(tryStart, tryEnd, catchHandler, null);
+            }
+            super.visitMaxs(maxStack, maxLocals);
+        }
+
+        private void emitItemExitIfPushed() {
+            mv.visitVarInsn(ILOAD, pushedLocal);
+            Label skip = new Label();
+            mv.visitJumpInsn(IFEQ, skip);
+            mv.visitVarInsn(ALOAD, 2);
+            mv.visitMethodInsn(INVOKESTATIC, BRIDGE, "dispatchItemEntityRenderExit", "(Ljava/lang/Object;)V", false);
+            mv.visitLabel(skip);
         }
     }
 

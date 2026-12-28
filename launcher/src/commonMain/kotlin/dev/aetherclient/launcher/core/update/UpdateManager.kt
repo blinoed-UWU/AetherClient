@@ -6,8 +6,14 @@ import dev.aetherclient.launcher.core.model.ReleaseChannel
 import dev.aetherclient.launcher.core.platform.LauncherPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonArray
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -33,7 +39,7 @@ data class UpdateInfo(
 )
 
 object UpdateManager {
-    const val CURRENT_VERSION = "1.3.0"
+    const val CURRENT_VERSION = "1.3.1"
     private const val GITHUB_RELEASES_API = "https://api.github.com/repos/blinoed-UWU/AetherClient/releases?per_page=10"
     private const val VERSION_JSON_FALLBACK = "https://raw.githubusercontent.com/blinoed-UWU/AetherClient/main/version.json"
     private const val DEFAULT_DOWNLOAD_URL = "https://github.com/blinoed-UWU/AetherClient/releases/latest/download/AetherLauncher.jar"
@@ -198,6 +204,7 @@ object UpdateManager {
                         val buffer = ByteArray(8192)
                         var bytesRead: Int
                         while (input.read(buffer).also { bytesRead = it } != -1) {
+                            currentCoroutineContext().ensureActive()
                             output.write(buffer, 0, bytesRead)
                             totalRead += bytesRead
                             if (totalBytes > 0) {

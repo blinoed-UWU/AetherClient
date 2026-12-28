@@ -43,6 +43,7 @@ export function LauncherShowcase() {
     secondaryHex,
     themePresetId,
     applyThemePreset,
+    applyConfigPreset,
     friends,
     setFriends,
     pushToast,
@@ -85,7 +86,7 @@ export function LauncherShowcase() {
           <aside className="md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-[var(--border-subtle)] p-4 flex flex-col justify-between gap-4 bg-[var(--bg-canvas)]/35">
             <div>
               <div className="flex items-center gap-2.5 mb-5">
-                <img src="./aether_logo.png" alt="AetherLauncher" className="w-8 h-8 rounded-lg object-cover border border-[var(--border-strong)]" />
+                <img src="./aether_logo.png" alt="AetherLauncher" width={32} height={32} className="w-8 h-8 rounded-lg object-cover border border-[var(--border-strong)]" />
                 <div className="leading-tight">
                   <div className="font-display text-[13.5px] font-semibold">Aether</div>
                   <div className="font-mono-num text-[10.5px] text-[var(--fg-muted)]">v{CATALOG.meta.version}</div>
@@ -224,7 +225,7 @@ export function LauncherShowcase() {
                       ['RShift', tr('Открыть меню', 'Toggle ClickGUI')],
                       ['Ctrl+K', tr('Поиск и команды', 'Spotlight search')],
                       ['.help', tr('Чат-команды', 'Chat commands')],
-                      ['CKM', tr('Добавить друга', 'Add friend')],
+                      [tr('СКМ', 'MMB'), tr('Добавить друга', 'Add friend')],
                     ].map(([k, desc]) => (
                       <div key={k} className="flex items-center justify-between">
                         <kbd className="font-mono-num text-[10.5px] px-2 py-0.5 rounded bg-[var(--bg-control)] border border-[var(--border-subtle)]">{k}</kbd>
@@ -243,13 +244,14 @@ export function LauncherShowcase() {
                   {CATALOG.configPresets.map((p) => {
                     const active = activeProfile === p.id;
                     return (
-                      <div
+                      <button
                         key={p.id}
+                        type="button"
                         onClick={() => {
                           setActiveProfile(p.id);
-                          pushToast(tr('Профиль активирован', 'Profile activated'), lang === 'EN' ? p.nameEn : p.nameRu, accentHex);
+                          applyConfigPreset(p.id);
                         }}
-                        className="p-3 rounded-xl border flex items-center justify-between cursor-pointer transition-colors"
+                        className="w-full text-left p-3 rounded-xl border flex items-center justify-between cursor-pointer transition-colors"
                         style={{
                           background: active ? 'rgba(var(--aether-accent-rgb), 0.14)' : 'var(--bg-card)',
                           borderColor: active ? accentHex : 'var(--border-subtle)',
@@ -262,7 +264,7 @@ export function LauncherShowcase() {
                         <span className="font-mono-num text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--bg-control)]">
                           {active ? tr('Активен', 'Active') : tr('Выбрать', 'Select')}
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -284,7 +286,7 @@ export function LauncherShowcase() {
                       placeholder={tr('Ник игрока...', 'Player nick...')}
                       className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-control)] border border-[var(--border-subtle)] text-[12.5px]"
                     />
-                    <button type="submit" className="aether-btn px-3 py-2 rounded-xl cursor-pointer" style={{ background: accentHex, color: 'var(--aether-on-accent)' }}>
+                    <button type="submit" aria-label={tr('Добавить друга', 'Add friend')} className="aether-btn px-3 py-2 rounded-xl cursor-pointer" style={{ background: accentHex, color: 'var(--aether-on-accent)' }}>
                       <UserPlus className="w-4 h-4" />
                     </button>
                   </form>
@@ -292,7 +294,7 @@ export function LauncherShowcase() {
                     {friends.map((nick) => (
                       <div key={nick} className="px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-center justify-between text-[12.5px]">
                         <span>{nick}</span>
-                        <button type="button" onClick={() => setFriends((p) => p.filter((x) => x !== nick))} className="text-[var(--fg-muted)] hover:text-rose-400 cursor-pointer">
+                        <button type="button" aria-label={tr(`Удалить ${nick}`, `Remove ${nick}`)} onClick={() => setFriends((p) => p.filter((x) => x !== nick))} className="text-[var(--fg-muted)] hover:text-rose-400 cursor-pointer">
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
@@ -348,6 +350,7 @@ export function LauncherShowcase() {
                       <button
                         key={p.id}
                         type="button"
+                        aria-label={lang === 'EN' ? p.nameEn : p.nameRu}
                         onClick={() => applyThemePreset(p.id)}
                         className="aether-btn w-8 h-8 rounded-full border-2 cursor-pointer"
                         style={{

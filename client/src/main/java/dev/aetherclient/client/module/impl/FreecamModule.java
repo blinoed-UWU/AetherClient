@@ -91,7 +91,8 @@ public final class FreecamModule extends Module {
         dummy.noClip = noClip.isEnabled();
         dummy.getAbilities().flying = true;
         dummy.getAbilities().allowFlying = true;
-        dummy.setInvisible(!showOriginalPlayer.isEnabled());
+        // Camera dummy is always invisible; showOriginalPlayer controls visibility of the real player body
+        dummy.setInvisible(true);
 
         mc.world.addEntity(dummy);
         mc.setCameraEntity(dummy);
@@ -122,6 +123,8 @@ public final class FreecamModule extends Module {
         if (dummy != null) {
             dummy.setYaw(camYaw);
             dummy.setPitch(camPitch);
+            dummy.lastYaw = camYaw;
+            dummy.lastPitch = camPitch;
             dummy.setHeadYaw(camYaw);
             dummy.setBodyYaw(camYaw);
         }
@@ -129,7 +132,11 @@ public final class FreecamModule extends Module {
 
     @Override
     public void onTick(MinecraftClient mc) {
-        if (!isEnabled() || mc == null || mc.player == null || mc.world == null || dummy == null) return;
+        if (!isEnabled() || mc == null || mc.player == null || mc.world == null) return;
+        if (dummy == null) {
+            onEnable();
+            if (dummy == null) return;
+        }
         if (mc.world != startWorld) {
             setEnabled(false);
             return;
@@ -182,7 +189,7 @@ public final class FreecamModule extends Module {
         dummy.setBodyYaw(camYaw);
         dummy.noClip = noClip.isEnabled();
         dummy.getAbilities().flying = true;
-        dummy.setInvisible(!showOriginalPlayer.isEnabled());
+        dummy.setInvisible(true);
 
         double baseSpeed = flySpeed.asFloat() * 0.65 * (boost ? speedBoost.asFloat() : 1.0);
         double yawRad = Math.toRadians(camYaw);

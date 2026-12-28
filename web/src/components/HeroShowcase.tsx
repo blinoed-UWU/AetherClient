@@ -5,6 +5,8 @@ import {
   LayoutGrid,
   MousePointerClick,
   Music2,
+  Pause,
+  Play,
   ShieldAlert,
   Sparkles,
   Swords,
@@ -37,6 +39,8 @@ export function HeroShowcase() {
     setSimMediaPlaying,
     simZooming,
     setSimZooming,
+    canvasPaused,
+    setCanvasPaused,
     triggerHit,
     triggerTotem,
     triggerDamage,
@@ -93,31 +97,30 @@ export function HeroShowcase() {
               className="aether-btn inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-[14px] font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] hover:bg-[var(--bg-control)]"
             >
               <ArrowDown className="w-4 h-4" />
-              {tr('Скачать v1.3.0', 'Download v1.3.0')}
+              {tr('Скачать v1.3.1', 'Download v1.3.1')}
             </a>
           </div>
 
-          {/* Grounded metrics strip */}
+          {/* Grounded metrics strip (valid semantic dl with dt/dd pairs) */}
           <dl className="mt-5 inline-flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-[12.5px] text-[var(--fg-secondary)]">
             <div className="flex items-center gap-1.5">
-              <dt className="sr-only">{tr('Модулей', 'Modules')}</dt>
               <dd className="font-mono-num font-semibold text-[var(--fg-primary)]">{CATALOG.meta.moduleCount}</dd>
-              <span>{tr('модулей', 'modules')}</span>
+              <dt>{tr('модулей', 'modules')}</dt>
             </div>
             <span className="h-3 w-px bg-[var(--border-strong)]" aria-hidden="true" />
             <div className="flex items-center gap-1.5">
               <dd className="font-mono-num font-semibold text-[var(--fg-primary)]">{CATALOG.meta.settingCount}</dd>
-              <span>{tr('настроек', 'settings')}</span>
+              <dt>{tr('настроек', 'settings')}</dt>
             </div>
             <span className="h-3 w-px bg-[var(--border-strong)]" aria-hidden="true" />
             <div className="flex items-center gap-1.5">
               <dd className="font-mono-num font-semibold text-[var(--fg-primary)]">{CATALOG.meta.hudWidgetCount}</dd>
-              <span>{tr('HUD-виджетов', 'HUD widgets')}</span>
+              <dt>{tr('HUD-виджетов', 'HUD widgets')}</dt>
             </div>
             <span className="h-3 w-px bg-[var(--border-strong)]" aria-hidden="true" />
             <div className="flex items-center gap-1.5">
               <dd className="font-mono-num font-semibold text-[var(--fg-primary)]">{CATALOG.meta.compatibleMods}</dd>
-              <span>{tr('совместимых модов', 'compatible mods')}</span>
+              <dt>{tr('совместимых модов', 'compatible mods')}</dt>
             </div>
           </dl>
         </div>
@@ -205,6 +208,15 @@ export function HeroShowcase() {
                   }`}
                 >
                   <ZoomIn className="w-3 h-3" /> {tr('Зум', 'Zoom')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCanvasPaused(!canvasPaused)}
+                  aria-label={canvasPaused ? tr('Возобновить анимацию сцены', 'Resume scene animation') : tr('Пауза анимации сцены', 'Pause scene animation')}
+                  title={canvasPaused ? tr('Возобновить анимацию', 'Resume animation') : tr('Пауза анимации', 'Pause animation')}
+                  className="aether-btn px-2 py-1 rounded-lg bg-[var(--bg-control)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] flex items-center text-[11px] cursor-pointer"
+                >
+                  {canvasPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
                 </button>
               </div>
             </div>

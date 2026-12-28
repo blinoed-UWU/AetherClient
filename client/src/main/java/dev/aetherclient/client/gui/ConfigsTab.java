@@ -98,7 +98,7 @@ final class ConfigsTab {
         bx += bw + gap;
 
         if (hasUndo) {
-            boolean undoHov = Render2D.isHovered(ctx.mouseX, ctx.mouseY, bx, stripY, bw, stripH);
+            boolean undoHov = ctx.hitsEnabled && Render2D.isHovered(ctx.mouseX, ctx.mouseY, bx, stripY, bw, stripH);
             Render2D.drawRoundedRect(vg, bx, stripY, bw, stripH, 7f,
                     undoHov ? AetherPalette.withAlpha(0xFFF59E0B, 56) : AetherPalette.withAlpha(0xFFF59E0B, 28));
             Render2D.drawRoundedOutline(vg, bx + 0.4f, stripY + 0.4f, bw - 0.8f, stripH - 0.8f, 6.6f, 0.8f,

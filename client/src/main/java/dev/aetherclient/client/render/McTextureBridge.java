@@ -575,8 +575,9 @@ public final class McTextureBridge {
         String nextId = selected.getId();
         boolean changed = !nextId.equals(cachedPackId);
         if (changed) {
-            if (vg != 0L && cachedPackIconImg > 0) {
-                NanoVG.nvgDeleteImage(vg, cachedPackIconImg);
+            long delVg = vg != 0L ? vg : lastVg;
+            if (delVg != 0L && cachedPackIconImg > 0) {
+                NanoVG.nvgDeleteImage(delVg, cachedPackIconImg);
             }
             cachedPackIconImg = 0;
             cachedPackId = nextId;

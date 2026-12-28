@@ -405,6 +405,147 @@ class AetherClassTransformerTest {
     }
 
     @Test
+    void fireOverlayAndItemPhysicsPopMatrixStackOnCalleeException() throws Exception {
+        byte[] dummyMat = emptyClass("net/minecraft/class_4587");
+        byte[] dummyVcp = emptyClass("net/minecraft/class_4597");
+        byte[] dummySprite = emptyClass("net/minecraft/class_1058");
+        byte[] dummyState = emptyClass("net/minecraft/class_10039");
+        byte[] dummyCmd = emptyClass("net/minecraft/class_11659");
+        byte[] dummyCamState = emptyClass("net/minecraft/class_12075");
+
+        byte[] overlayRaw = classCallingThrowingCallee(
+                "net/minecraft/class_4603",
+                "method_23070",
+                "(Lnet/minecraft/class_4587;Lnet/minecraft/class_4597;Lnet/minecraft/class_1058;)V",
+                true
+        );
+        byte[] itemRaw = classCallingThrowingCallee(
+                "net/minecraft/class_916",
+                "method_3996",
+                "(Lnet/minecraft/class_10039;Lnet/minecraft/class_4587;Lnet/minecraft/class_11659;Lnet/minecraft/class_12075;)V",
+                false
+        );
+
+        ByteClassLoader loader = new ByteClassLoader(getClass().getClassLoader());
+        loader.define("net.minecraft.class_4587", dummyMat);
+        loader.define("net.minecraft.class_4597", dummyVcp);
+        loader.define("net.minecraft.class_1058", dummySprite);
+        loader.define("net.minecraft.class_10039", dummyState);
+        loader.define("net.minecraft.class_11659", dummyCmd);
+        loader.define("net.minecraft.class_12075", dummyCamState);
+
+        AetherClassTransformer transformer = new AetherClassTransformer();
+        byte[] overlayTx = transformer.transform(loader, "net/minecraft/class_4603", null, null, overlayRaw);
+        byte[] itemTx = transformer.transform(loader, "net/minecraft/class_916", null, null, itemRaw);
+        assertNotNull(overlayTx);
+        assertNotNull(itemTx);
+        verifyBytecode(overlayTx, loader);
+        verifyBytecode(itemTx, loader);
+
+        Class<?> overlayCls = loader.define("net.minecraft.class_4603", overlayTx);
+        Class<?> itemCls = loader.define("net.minecraft.class_916", itemTx);
+
+        AtomicInteger fireExit = new AtomicInteger(0);
+        AetherBridge.registerOverlayHooks(null, new AetherBridge.FireOverlayHook() {
+            @Override
+            public int onFireOverlayEnter(Object matrixStack) {
+                return 2;
+            }
+
+            @Override
+            public void onFireOverlayExit(Object matrixStack) {
+                fireExit.incrementAndGet();
+            }
+        }, null);
+
+        boolean threwFire = false;
+        try {
+            overlayCls.getMethod(
+                    "method_23070",
+                    loader.loadClass("net.minecraft.class_4587"),
+                    loader.loadClass("net.minecraft.class_4597"),
+                    loader.loadClass("net.minecraft.class_1058")
+            ).invoke(
+                    null,
+                    loader.loadClass("net.minecraft.class_4587").getConstructor().newInstance(),
+                    loader.loadClass("net.minecraft.class_4597").getConstructor().newInstance(),
+                    loader.loadClass("net.minecraft.class_1058").getConstructor().newInstance()
+            );
+        } catch (java.lang.reflect.InvocationTargetException expected) {
+            threwFire = expected.getCause() instanceof RuntimeException;
+        }
+        assertTrue(threwFire);
+        assertEquals(1, fireExit.get(), "FireOverlayAdapter must pop MatrixStack when a callee throws");
+
+        AtomicInteger itemExit = new AtomicInteger(0);
+        AetherBridge.registerWorldHooks(null, null, null, new AetherBridge.ItemPhysicsHook() {
+            @Override
+            public boolean onItemEntityRenderEnter(Object state, Object mat) {
+                return true;
+            }
+
+            @Override
+            public void onItemEntityRenderExit(Object mat) {
+                itemExit.incrementAndGet();
+            }
+        });
+
+        boolean threwItem = false;
+        Object itemObj = itemCls.getConstructor().newInstance();
+        try {
+            itemCls.getMethod(
+                    "method_3996",
+                    loader.loadClass("net.minecraft.class_10039"),
+                    loader.loadClass("net.minecraft.class_4587"),
+                    loader.loadClass("net.minecraft.class_11659"),
+                    loader.loadClass("net.minecraft.class_12075")
+            ).invoke(
+                    itemObj,
+                    loader.loadClass("net.minecraft.class_10039").getConstructor().newInstance(),
+                    loader.loadClass("net.minecraft.class_4587").getConstructor().newInstance(),
+                    loader.loadClass("net.minecraft.class_11659").getConstructor().newInstance(),
+                    loader.loadClass("net.minecraft.class_12075").getConstructor().newInstance()
+            );
+        } catch (java.lang.reflect.InvocationTargetException expected) {
+            threwItem = expected.getCause() instanceof RuntimeException;
+        }
+        assertTrue(threwItem);
+        assertEquals(1, itemExit.get(), "ItemPhysicsAdapter must pop MatrixStack when a callee throws");
+    }
+
+    private static byte[] classCallingThrowingCallee(String internalName, String methodName, String desc, boolean isStatic) {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
+        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null);
+        MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        init.visitCode();
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        init.visitInsn(Opcodes.RETURN);
+        init.visitMaxs(0, 0);
+        init.visitEnd();
+
+        MethodVisitor boom = cw.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, "boomCallee", "()V", null, null);
+        boom.visitCode();
+        boom.visitTypeInsn(Opcodes.NEW, "java/lang/RuntimeException");
+        boom.visitInsn(Opcodes.DUP);
+        boom.visitLdcInsn("callee boom");
+        boom.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/RuntimeException", "<init>", "(Ljava/lang/String;)V", false);
+        boom.visitInsn(Opcodes.ATHROW);
+        boom.visitMaxs(0, 0);
+        boom.visitEnd();
+
+        int access = Opcodes.ACC_PUBLIC | (isStatic ? Opcodes.ACC_STATIC : 0);
+        MethodVisitor mv = cw.visitMethod(access, methodName, desc, null, null);
+        mv.visitCode();
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, internalName, "boomCallee", "()V", false);
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    @Test
     void transformsRealMinecraft12111IntermediaryJarCleanly() throws Exception {
         Path loomRoot = Path.of(System.getProperty("user.home"), ".gradle", "caches", "fabric-loom", "minecraftMaven",
                 "net", "minecraft", "minecraft-merged-intermediary");
