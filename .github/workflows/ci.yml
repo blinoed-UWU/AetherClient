@@ -19,8 +19,10 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
-      - name: Build bridge, checkstyle & test client and agent
-        run: ./gradlew --no-daemon -Dorg.gradle.java.home="$JAVA_HOME" :bridge:build :client:checkstyleMain :client:checkstyleTest :client:test :client:remapJar :agent:test :agent:assemble
+      - name: Build bridge, checkstyle & test client
+        run: ./gradlew --no-daemon -Dorg.gradle.java.home="$JAVA_HOME" :bridge:build :client:checkstyleMain :client:checkstyleTest :client:test :client:remapJar
+      - name: Test & assemble agent
+        run: ./gradlew --no-daemon -Dorg.gradle.java.home="$JAVA_HOME" :agent:test :agent:assemble
       - name: Test launcher desktop core
         run: ./gradlew --no-daemon -Dorg.gradle.java.home="$JAVA_HOME" :launcher:desktopTest
 
